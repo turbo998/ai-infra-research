@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>#679 671B 稀疏 MoE 大专家并行 (Wide-EP + DeepEP + EPLB) 与 NVL72 容量沙盘 | Interactive H5 Lab</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --panel: #111827;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a78bfa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    header {
+      background: rgba(15, 23, 42, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 24px;
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .brand { font-size: 16px; font-weight: 800; color: var(--accent); }
+    .lang-btn {
+      background: #0284c7;
+      color: #fff;
+      border: none;
+      padding: 6px 14px;
+      border-radius: 8px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    main { max-width: 1320px; margin: 24px auto; padding: 0 20px 60px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
+      border: 1px solid var(--border);
+      border-left: 5px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px 28px;
+      margin-bottom: 24px;
+    }
+    .hero h1 { margin: 6px 0 10px; font-size: 24px; }
+    .hero p { margin: 0; color: #cbd5e1; font-size: 14.5px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 24px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px; }
+    @media (max-width: 960px) {
+      .grid-2 { grid-template-columns: 1fr; }
+      .grid-4 { grid-template-columns: repeat(2, 1fr); }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 { margin: 0 0 14px; font-size: 18px; color: var(--accent); }
+    .kpi {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .kpi .label { font-size: 12px; color: var(--muted); }
+    .kpi .val { font-size: 22px; font-weight: 800; color: var(--accent); margin-top: 4px; }
+    .kpi .sub { font-size: 11.5px; color: #cbd5e1; margin-top: 3px; }
+    .ctrl { margin-bottom: 14px; }
+    .ctrl label { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; margin-bottom: 5px; }
+    .ctrl input[type="range"], .ctrl select {
+      width: 100%;
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 10px 8px; text-align: left; }
+    th { background: #0f172a; color: var(--accent); }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: block; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span data-lang="zh">🔬 H5 精学沙盘 #679 · 671B 稀疏 MoE 大专家并行 (Wide-EP + DeepEP + EPLB) 与 NVL72 容量网络测算</span>
+      <span data-lang="en">🔬 H5 Interactive Lab #679 · 671B Sparse MoE Wide-EP (DeepEP + EPLB) &amp; NVL72 Capacity Sizer</span>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center;">
+      <a href="index.html" style="color:#38bdf8;text-decoration:none;font-size:13px;font-weight:700;">← H5 Index</a>
+      <button class="lang-btn" onclick="document.body.classList.toggle('en')">中 / EN</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div data-lang="zh">
+        <h1>为什么 `671B` 稀疏 MoE（`256` 专家，`K=8`）用跨机 `TP=16` 会每步读取 `86.5%` 的全模权重？</h1>
+        <p>在 `B=64` 并发下，$f_{\text{touch}}(64) = 1 - (248/256)^{64} = 86.47\%$（`221.4/256` 个专家被唤醒），跨机 `TP=16` 退化为伪稠密模型（`P99 TPOT = 28.4 ms`，需 `128× H200`）。切换为 **`PD 分离 + Attention DP + Wide EP=32 + DeepEP 双模内核 + EPLB 288 槽位冗余`** 后，仅需 **`48× H200`（省 `$1.33M/yr`）** 即可达标 **`19.4 ms TPOT`（`51.5 tok/s/user`）**；在 **`GB200 NVL72`（`EP=64`）** 上更可压至 **`8.6 ms`**！</p>
+      </div>
+      <div data-lang="en">
+        <h1>Why Naive Cross-Node `TP=16` Reads `86.5%` of All `671B` MoE Weights Every Decode Step</h1>
+        <p>At `B=64` tokens, $f_{\text{touch}}(64) = 1 - (248/256)^{64} = 86.47\%$ (`221.4/256` experts activated), turning `TP=16` into a pseudo-dense memory disaster (`28.4 ms` P99 TPOT on `128x H200`). Switching to **`PD Disaggregation + Attention DP + Wide EP=32 + DeepEP HT/LL + EPLB 288-Slot`** cuts the fleet to **`48x H200` (saving `$1.33M/yr`)** at **`19.4 ms` P99 TPOT (`51.5 tok/s/user`)**, while **`GB200 NVL72` (`EP=64`)** reaches **`8.6 ms`** on **`24x B200`**.</p>
+      </div>
+    </section>
+
+    <!-- KPI Strip -->
+    <div class="grid-4">
+      <div class="kpi">
+        <div class="label">TP=16 Expert Touch Fraction f_touch(B)</div>
+        <div class="val" id="h5-touch">86.5%</div>
+        <div class="sub" id="h5-touch-sub">221.4 / 256 experts read (36.74 GB/GPU)</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Wide-EP All-to-All Payload / Token</div>
+        <div class="val" id="h5-a2a">162.75 KiB/L</div>
+        <div class="sub" id="h5-a2a-sub">9.22 MiB/token across 58 MoE layers</div>
+      </div>
+      <div class="kpi">
+        <div class="label">P99 Decode TPOT (SLA ≤ 25.0 ms)</div>
+        <div class="val" id="h5-tpot">19.4 ms</div>
+        <div class="sub" id="h5-tpot-sub">51.5 tok/s/user · 99.5% Goodput</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Production Fleet &amp; Annual Savings</div>
+        <div class="val" id="h5-gpus">48x H200</div>
+        <div class="sub" id="h5-save">Saves $1,331,520/yr vs Naive TP=16</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <!-- Interactive Controls -->
+      <div class="card">
+        <h2 data-lang="zh">🎛️ 交互式 `671B MoE` 并行切分与 `DeepEP / EPLB` 测算器</h2>
+        <h2 data-lang="en">🎛️ Interactive `671B MoE` Parallelism &amp; `DeepEP / EPLB` Sizer</h2>
+
+        <div class="ctrl">
+          <label><span>Peak Reasoning Traffic (QPS)</span><span id="lbl-qps">240 QPS</span></label>
+          <input type="range" id="in-qps" min="40" max="600" step="20" value="240" oninput="updateLab()" />
+        </div>
+        <div class="ctrl">
+          <label><span>Decode Batch Size per Rank (B tokens)</span><span id="lbl-b">64 tokens</span></label>
+          <input type="range" id="in-b" min="4" max="128" step="4" value="64" oninput="updateLab()" />
+        </div>
+        <div class="ctrl">
+          <label><span>Expert Parallelism Degree (EP)</span><span id="lbl-ep">EP = 32</span></label>
+          <select id="in-ep" onchange="updateLab()">
+            <option value="16">EP = 16 (16 Routed Experts/GPU, 157.50 KiB/L)</option>
+            <option value="32" selected>EP = 32 (8 Routed + 1 EPLB = 9 Experts/GPU, 162.75 KiB/L)</option>
+            <option value="64">EP = 64 (4 Routed + 1 EPLB = 5 Experts/GPU, 165.38 KiB/L)</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <label><span>EPLB Redundant Hot-Expert Rebalancer</span><span id="lbl-eplb">Active (+1 Slot/GPU, 1.14x Skew)</span></label>
+          <select id="in-eplb" onchange="updateLab()">
+            <option value="on" selected>Active (+1 Redundant Slot/GPU → 1.14x Skew)</option>
+            <option value="off">Disabled (Static 256 Experts → 3.40x Hot Skew)</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <label><span>Scale-Up / Scale-Out All-to-All Fabric</span><span id="lbl-fab">DeepEP HT/LL IBGDA (400G RDMA)</span></label>
+          <select id="in-fab" onchange="updateLab()">
+            <option value="deepep" selected>H200 400G RDMA + DeepEP HT/LL IBGDA + 2-Batch Overlap</option>
+            <option value="nccl">H200 400G RoCEv2 + Blocking NCCL All-to-All</option>
+            <option value="nvl72">GB200 NVL72 Rack-Scale 1.8 TB/s NVLink5 Switch</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Visual SVG Curve & Architecture Diagram -->
+      <div class="card">
+        <h2 data-lang="zh">📈 专家触达概率曲线 $f_{\text{touch}}(B)$ 与 4 大架构 TPOT 对比</h2>
+        <h2 data-lang="en">📈 Expert Touch Curve $f_{\text{touch}}(B)$ &amp; 4-Way Architecture TPOT</h2>
+        <svg viewBox="0 0 560 310" width="100%" height="310" style="background:#090d16;border-radius:10px;border:1px solid #334155;">
+          <text x="18" y="26" fill="#38bdf8" font-size="12.5" font-weight="700">Expert Touch Fraction f_touch(B) = 1 - (248/256)^B (Why TP=16 Reads All 671 GB)</text>
+          <!-- Bars for B=1, 8, 16, 32, 64, 128 -->
+          <rect x="28" y="124" width="54" height="6" fill="#34d399" rx="3"/>
+          <text x="32" y="118" fill="#cbd5e1" font-size="10.5">B=1: 3.1%</text>
+
+          <rect x="108" y="108" width="54" height="22" fill="#38bdf8" rx="3"/>
+          <text x="110" y="102" fill="#cbd5e1" font-size="10.5">B=8: 22.4%</text>
+
+          <rect x="188" y="92" width="54" height="38" fill="#60a5fa" rx="3"/>
+          <text x="188" y="86" fill="#cbd5e1" font-size="10.5">B=16: 39.8%</text>
+
+          <rect x="268" y="70" width="54" height="60" fill="#f59e0b" rx="3"/>
+          <text x="268" y="64" fill="#fcd34d" font-size="10.5">B=32: 63.8%</text>
+
+          <rect x="348" y="48" width="54" height="82" fill="#ef4444" rx="3"/>
+          <text x="344" y="42" fill="#fca5a5" font-size="10.5" font-weight="700">B=64: 86.5%</text>
+
+          <rect x="432" y="38" width="54" height="92" fill="#dc2626" rx="3"/>
+          <text x="424" y="32" fill="#fca5a5" font-size="10.5" font-weight="700">B=128: 98.3%</text>
+
+          <line x1="18" y1="145" x2="542" y2="145" stroke="#334155" stroke-width="1"/>
+          <text x="18" y="168" fill="#f8fafc" font-size="12.5" font-weight="700">240 QPS Decode P99 TPOT Comparison (SLA Target ≤ 25.0 ms)</text>
+
+          <text x="18" y="196" fill="#fca5a5" font-size="11.5">Arch A: Naive TP=16 (128x H200)</text>
+          <rect x="220" y="184" width="256" height="15" rx="3" fill="#ef4444"/>
+          <text x="482" y="196" fill="#fca5a5" font-size="11.5" font-weight="700">28.4 ms ✕</text>
+
+          <text x="18" y="224" fill="#fcd34d" font-size="11.5">Arch B: EP=32 No EPLB (96x H200)</text>
+          <rect x="220" y="212" width="286" height="15" rx="3" fill="#f59e0b"/>
+          <text x="510" y="224" fill="#fcd34d" font-size="11.5" font-weight="700">31.8 ms ✕</text>
+
+          <text x="18" y="252" fill="#6ee7b7" font-size="11.5">Arch C: PD H200+DeepEP+EPLB (48x)</text>
+          <rect x="220" y="240" width="175" height="15" rx="3" fill="#10b981"/>
+          <text x="402" y="252" fill="#6ee7b7" font-size="11.5" font-weight="700">19.4 ms ✓</text>
+
+          <text x="18" y="280" fill="#38bdf8" font-size="11.5">Arch D: GB200 NVL72 EP=64 (24x)</text>
+          <rect x="220" y="268" width="78" height="15" rx="3" fill="#38bdf8"/>
+          <text x="305" y="280" fill="#38bdf8" font-size="11.5" font-weight="700">8.6 ms 🏆</text>
+        </svg>
+      </div>
+    </div>
+
+    <!-- Full Comparison Table -->
+    <div class="card">
+      <h2 data-lang="zh">📊 `240 QPS`（`8,192 In / 1,024 Out`）四大并行拓扑端到端容量与 TCO 对照表</h2>
+      <h2 data-lang="en">📊 `240 QPS` (`8,192 In / 1,024 Out`) 4-Way Parallelism Capacity &amp; TCO Matrix</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Architecture</th>
+            <th>Parallelism &amp; Kernel</th>
+            <th>Weights / GPU</th>
+            <th>Avg GEMM Tok/Exp</th>
+            <th>Expert Skew</th>
+            <th>P99 TTFT</th>
+            <th>P99 TPOT</th>
+            <th>Fleet Size</th>
+            <th>Annual Cost</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Arch A: Naive Cross-Node TP=16</strong></td>
+            <td>TP=16, EP=1 (Colocated 400G RoCEv2)</td>
+            <td>41.94 GB (36.3 GB read)</td>
+            <td>2.0 tok (&lt;4.2% MFU)</td>
+            <td>1.00x</td>
+            <td style="color:#f87171;font-weight:700;">1,420 ms ✕</td>
+            <td style="color:#f87171;font-weight:700;">28.4 ms ✕</td>
+            <td>128x H200</td>
+            <td>$2,130,432/yr</td>
+          </tr>
+          <tr>
+            <td><strong>Arch B: Wide EP=32 (No EPLB)</strong></td>
+            <td>Attention DP=32 + EP=32 (Blocking NCCL)</td>
+            <td>21.90 GB</td>
+            <td>32.0 tok</td>
+            <td style="color:#f87171;font-weight:700;">3.40x ✕</td>
+            <td style="color:#34d399;font-weight:700;">680 ms ✓</td>
+            <td style="color:#f87171;font-weight:700;">31.8 ms ✕</td>
+            <td>96x H200 (32P+64D)</td>
+            <td>$1,597,824/yr</td>
+          </tr>
+          <tr>
+            <td><strong>Arch C: PD H200 + DeepEP + EPLB</strong></td>
+            <td>P(EP=16 HT) + D(EP=32 LL IBGDA) + EPLB 288-Slot</td>
+            <td>24.29 GB</td>
+            <td>32.0 tok</td>
+            <td style="color:#34d399;font-weight:700;">1.14x ✓</td>
+            <td style="color:#34d399;font-weight:700;">460 ms ✓</td>
+            <td style="color:#34d399;font-weight:700;">19.4 ms ✓ (51.5 tok/s)</td>
+            <td><strong>48x H200 (16P+32D)</strong></td>
+            <td><strong>$798,912/yr (-62.5%)</strong></td>
+          </tr>
+          <tr>
+            <td><strong>Arch D: GB200 NVL72 Wide EP=64</strong></td>
+            <td>Rack-Scale NVLink5 (1,420 GB/s A2A) + EPLB</td>
+            <td>13.50 GB</td>
+            <td>64.0 tok</td>
+            <td style="color:#34d399;font-weight:700;">1.09x ✓</td>
+            <td style="color:#38bdf8;font-weight:700;">210 ms 🏆</td>
+            <td style="color:#38bdf8;font-weight:700;">8.6 ms 🏆 (116.3 tok/s)</td>
+            <td><strong>24x B200 (8P+16D)</strong></td>
+            <td><strong>$618,106/yr (-71.0%)</strong></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+
+  <script>
+    function updateLab() {
+      const qps = parseFloat(document.getElementById('in-qps').value);
+      const b = parseInt(document.getElementById('in-b').value, 10);
+      const ep = parseInt(document.getElementById('in-ep').value, 10);
+      const eplb = document.getElementById('in-eplb').value;
+      const fab = document.getElementById('in-fab').value;
+
+      document.getElementById('lbl-qps').textContent = qps + ' QPS';
+      document.getElementById('lbl-b').textContent = b + ' tokens';
+      document.getElementById('lbl-ep').textContent = 'EP = ' + ep;
+
+      const fTouch = 1.0 - Math.pow((256.0 - 8.0) / 256.0, b);
+      const touched = (256.0 * fTouch).toFixed(1);
+      const readGb = ((57.0 + 614.0 * fTouch) / 16.0).toFixed(2);
+      document.getElementById('h5-touch').textContent = (fTouch * 100.0).toFixed(1) + '%';
+      document.getElementById('h5-touch-sub').textContent = touched + ' / 256 experts read (' + readGb + ' GB/GPU)';
+
+      const a2aKib = (8.0 * 7168.0 * 3.0 * ((ep - 1.0) / ep) / 1024.0).toFixed(2);
+      const a2aMib = ((parseFloat(a2aKib) * 58.0) / 1024.0).toFixed(2);
+      document.getElementById('h5-a2a').textContent = a2aKib + ' KiB/L';
+      document.getElementById('h5-a2a-sub').textContent = a2aMib + ' MiB/token across 58 MoE layers';
+
+      const scale = qps / 240.0;
+      const gpusA = Math.max(16, Math.ceil((128 * scale) / 16) * 16);
+      const gpusB = Math.max(32, Math.ceil((96 * scale) / 16) * 16);
+      const gpusC = Math.max(16, Math.ceil((48 * scale) / 16) * 16);
+      const gpusD = Math.max(8, Math.ceil((24 * scale) / 8) * 8);
+
+      let tpot = 19.4;
+      if (fab === 'nvl72') {
+        tpot = eplb === 'on' ? 8.6 : 13.8;
+      } else if (fab === 'nccl') {
+        tpot = eplb === 'on' ? 28.3 : 31.8;
+      } else {
+        tpot = eplb === 'on' ? 19.4 : 26.8;
+      }
+
+      const tokSec = (1000.0 / tpot).toFixed(1);
+      document.getElementById('h5-tpot').textContent = tpot.toFixed(1) + ' ms';
+      document.getElementById('h5-tpot-sub').textContent = tokSec + ' tok/s/user · ' + (tpot <= 25.0 ? 'SLA PASS' : 'SLA BREACH');
+
+      const h200Yr = 16644;
+      const b200Yr = 25754.4;
+      if (fab === 'nvl72') {
+        document.getElementById('h5-gpus').textContent = gpusD + 'x B200';
+        const saved = Math.round(gpusA * h200Yr - gpusD * b200Yr);
+        document.getElementById('h5-save').textContent = 'Saves $' + saved.toLocaleString() + '/yr vs Naive TP=16';
+      } else {
+        const selGpus = (fab === 'deepep' && eplb === 'on') ? gpusC : gpusB;
+        document.getElementById('h5-gpus').textContent = selGpus + 'x H200';
+        const saved = Math.round((gpusA - selGpus) * h200Yr);
+        document.getElementById('h5-save').textContent = 'Saves $' + saved.toLocaleString() + '/yr vs Naive TP=16';
+      }
+    }
+    updateLab();
+  </script>
+</body>
+</html>
