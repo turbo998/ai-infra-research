@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+  <title>#676 Enterprise 500-Tenant Multi-LoRA Serving vs. Dedicated Merged Pods Sizer</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; line-height: 1.6; }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    .header { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 24px; margin-bottom: 20px; }
+    h1 { font-size: 22px; margin: 0 0 8px; }
+    .sub { color: #94a3b8; font-size: 14px; }
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr 1fr; } }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; }
+    .card .k { font-size: 12px; color: #94a3b8; }
+    .card .v { font-size: 24px; font-weight: 800; color: #34d399; margin: 4px 0; }
+    .panel { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 20px; margin-bottom: 20px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid #334155; padding: 10px 8px; text-align: left; }
+    th { color: #38bdf8; }
+    a { color: #38bdf8; text-decoration: none; margin-right: 14px; font-size: 13px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <h1>#676 Enterprise 500-Tenant Multi-LoRA Serving (S-LoRA / Punica / vLLM) vs. Dedicated Merged Pods Sizer</h1>
+    <p class="sub">Llama-3.3-70B-FP8 Base + 500x LoRA Adapters (r=64, 830.5M params = 0.83 GB FP8 / 0.415 GB per TP=2 GPU) · 240 QPS · Zipf α=1.15</p>
+    <div>
+      <a href="../h5/multi-lora-adapter-serving-pool-sizer-lab.html">📱 Interactive H5 Study Lab</a>
+      <a href="../components/enterprise-multi-lora-adapter-serving-pool-sizer-faq.md">📖 中文 FAQ</a>
+      <a href="../components/enterprise-multi-lora-adapter-serving-pool-sizer-faq.en.md">🌐 English Playbook</a>
+      <a href="./enterprise-multi-lora-adapter-serving-pool-sizer-cards.html">🃏 7-Card Visual Report</a>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card"><div class="k">Total GPUs for 500 Tenants</div><div class="v">16× H200</div><div class="k">-87.5% vs Top-64 Dedicated (128× H200)</div></div>
+    <div class="card"><div class="k">HBM L1 Adapter Hit Rate</div><div class="v">96.8%</div><div class="k">40 Slots/Replica (16.6 GB/GPU) + Tenant Hash</div></div>
+    <div class="card"><div class="k">P99 TTFT / P99 TPOT</div><div class="v">285ms / 24.8ms</div><div class="k">1.2ms Prefetched PCIe Gen5 Stall · +7.8% BGMV</div></div>
+    <div class="card"><div class="k">Annual GPU Fleet TCO</div><div class="v">$266,304/yr</div><div class="k">Saves $1,863,616/yr vs Arch A</div></div>
+  </div>
+
+  <div class="panel">
+    <h2>4-Architecture Sealed Evaluation Matrix (240 QPS, L_in=2,048, L_out=384)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Architecture</th>
+          <th>Tenants Served</th>
+          <th>GPUs (TP=2)</th>
+          <th>L1 Slots &amp; Hit Rate</th>
+          <th>Active Adapters/Batch</th>
+          <th>P99 Swap Stall</th>
+          <th>P99 TTFT / TPOT</th>
+          <th>Goodput</th>
+          <th>Annual Cost</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Arch A: Dedicated Merged Pods (Top-64)</td>
+          <td>64 / 500</td>
+          <td>128× H200</td>
+          <td>1 (100% Static)</td>
+          <td>1.0</td>
+          <td>0.0 ms</td>
+          <td>260 ms / 23.0 ms</td>
+          <td>82.4%</td>
+          <td>$2,129,920</td>
+        </tr>
+        <tr>
+          <td>Arch B: Naive Uncached Disk/NFS Swapping</td>
+          <td>500 / 500</td>
+          <td>16× H200</td>
+          <td>8 (42.5%)</td>
+          <td>12.6</td>
+          <td>662.0 ms</td>
+          <td>1,840 ms / 58.4 ms</td>
+          <td>41.8%</td>
+          <td>$266,304</td>
+        </tr>
+        <tr>
+          <td>Arch C: Stateless Round-Robin Multi-LoRA</td>
+          <td>500 / 500</td>
+          <td>20× H200</td>
+          <td>32 (68.2%)</td>
+          <td>14.2</td>
+          <td>28.4 ms</td>
+          <td>510 ms / 38.2 ms</td>
+          <td>78.5%</td>
+          <td>$332,880</td>
+        </tr>
+        <tr style="background:rgba(16,185,129,0.12); font-weight:600;">
+          <td>Arch D: Tenant-Affinity + 3-Tier S-LoRA Pool</td>
+          <td>500 / 500</td>
+          <td>16× H200</td>
+          <td>40 (96.8%)</td>
+          <td>3.4</td>
+          <td>1.2 ms</td>
+          <td>285 ms / 24.8 ms</td>
+          <td>99.4%</td>
+          <td>$266,304</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+</body>
+</html>
