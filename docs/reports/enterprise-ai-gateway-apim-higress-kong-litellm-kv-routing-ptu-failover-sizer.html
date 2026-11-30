@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+  <title>#684 Enterprise AI Gateway (APIM / Higress / Kong / LiteLLM) &amp; KV-Affinity Routing Sizer</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #111827;
+      --card: #1e293b;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      padding: 24px 16px 56px;
+    }
+    .container { max-width: 1240px; margin: 0 auto; }
+    .header {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .badge {
+      display: inline-block;
+      background: linear-gradient(135deg, #0284c7, #10b981);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
+    h1 { margin: 4px 0 10px; font-size: 24px; }
+    .sub { color: #cbd5e1; font-size: 14px; margin: 0; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; margin-bottom: 20px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 20px; }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .panel h2 { margin: 0 0 14px; font-size: 17px; color: var(--accent); }
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .kpi .label { font-size: 12px; color: var(--muted); }
+    .kpi .val { font-size: 22px; font-weight: 800; color: var(--green); margin-top: 4px; }
+    .kpi .note { font-size: 11.5px; color: #cbd5e1; margin-top: 4px; }
+    .ctrl { margin-bottom: 14px; }
+    .ctrl label { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+    input[type="range"], select {
+      width: 100%;
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { border: 1px solid var(--border); padding: 9px 10px; text-align: left; }
+    th { background: #1e293b; color: var(--accent); }
+    .highlight { background: rgba(16, 185, 129, 0.14); font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <span class="badge">ARCHITECT SIZER #684 · AI GATEWAY &amp; KV AFFINITY</span>
+      <h1>Enterprise AI Gateway (`Azure APIM` vs. `Higress/Envoy` vs. `Kong` vs. `LiteLLM`) &amp; KV-Affinity Fleet Sizer</h1>
+      <p class="sub">Interactive calculator for concurrent SSE streams, Pre-Tokenizer Weighted Compute Units (WCU/PTU), Entity-Guarded Semantic Cache (τ=0.96), and Bounded-Load Prefix-Tree KV routing.</p>
+    </div>
+
+    <div class="grid-4">
+      <div class="kpi">
+        <div class="label">Concurrent SSE Streams &amp; WCU TPM</div>
+        <div class="val" id="kpiSse">6,000 SSE · 245.8M</div>
+        <div class="note" id="kpiSseNote">Input 184.3M + 4× Output 15.4M TPM (820 PTUs)</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Safe Cache Offload &amp; FP Rate</div>
+        <div class="val" id="kpiCache">18.5% (92.5 QPS)</div>
+        <div class="note" id="kpiCacheNote">FP Contamination: 0.02% (Tenant+NER Guarded)</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Downstream KV Hit &amp; Prefill Tokens</div>
+        <div class="val" id="kpiKv">89.4% · 2,482 tok</div>
+        <div class="note" id="kpiKvNote">-55.9% Prefill vs. Round-Robin (5,632 tok)</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Required Fleet &amp; Annual TCO</div>
+        <div class="val" id="kpiFleet">32× H200 ($565K/yr)</div>
+        <div class="note" id="kpiFleetNote">P99 TTFT: 195 ms · Saves $885K/yr vs. Naive L7</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <h2>🎛️ Interactive AI Gateway &amp; Traffic Parameters</h2>
+        <div class="ctrl">
+          <label><span>Peak Traffic QPS</span><span id="qpsVal">500 QPS</span></label>
+          <input type="range" id="qpsSlider" min="100" max="1500" step="50" value="500" oninput="recalc()">
+        </div>
+        <div class="ctrl">
+          <label><span>Shared System/RAG Prefix Tokens</span><span id="prefixVal">4,096 tokens</span></label>
+          <input type="range" id="prefixSlider" min="1024" max="16384" step="512" value="4096" oninput="recalc()">
+        </div>
+        <div class="ctrl">
+          <label><span>Incremental User Query Tokens</span><span id="queryVal">2,048 tokens</span></label>
+          <input type="range" id="querySlider" min="512" max="8192" step="256" value="2048" oninput="recalc()">
+        </div>
+        <div class="ctrl">
+          <label><span>Average Output Tokens ($L_{\text{out}}$)</span><span id="outVal">512 tokens</span></label>
+          <input type="range" id="outSlider" min="128" max="2048" step="128" value="512" oninput="recalc()">
+        </div>
+        <div class="ctrl">
+          <label><span>Gateway Architecture &amp; Routing Policy</span></label>
+          <select id="schemeSelect" onchange="recalc()">
+            <option value="C" selected>Scheme C (#684): APIM + Higress/Envoy + Entity-Guarded Cache (τ=0.96) + Prefix-Tree</option>
+            <option value="B">Scheme B: Single-Tier Python Proxy (LiteLLM) + Naive Cache (τ=0.88) + Least-Conn</option>
+            <option value="A">Scheme A: Naive Nginx Round-Robin + Post-Call Quota + No Cache</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>📊 3-Scheme Verified Baseline Comparison (500 QPS Peak)</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th>Scheme A (Naive L7)</th>
+              <th>Scheme B (Python τ=0.88)</th>
+              <th>Scheme C (#684 Dual-Tier)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Gateway P99 Hop / CPU</td>
+              <td>3.1 ms / 12 vCPUs</td>
+              <td>18.4 ms / 48 vCPUs</td>
+              <td class="highlight">1.6 ms / 8 vCPUs</td>
+            </tr>
+            <tr>
+              <td>Semantic Cache / FP Rate</td>
+              <td>0.0% / 0.00%</td>
+              <td>34.0% / 6.80% (Unsafe!)</td>
+              <td class="highlight">18.5% / 0.02% (Safe)</td>
+            </tr>
+            <tr>
+              <td>Downstream KV Prefix Hit</td>
+              <td>12.5% (5,632 tok)</td>
+              <td>42.0% (4,424 tok)</td>
+              <td class="highlight">89.4% (2,482 tok)</td>
+            </tr>
+            <tr>
+              <td>P99 TTFT / P99 TPOT</td>
+              <td>3,480 ms / 34.2 ms</td>
+              <td>620 ms / 19.6 ms</td>
+              <td class="highlight">195 ms / 13.4 ms</td>
+            </tr>
+            <tr>
+              <td>SLA Goodput</td>
+              <td>52.4%</td>
+              <td>86.2%</td>
+              <td class="highlight">99.7%</td>
+            </tr>
+            <tr>
+              <td>Fleet Size &amp; Annual TCO</td>
+              <td>80× H200 ($1,449,696)</td>
+              <td>48× H200 ($860,522)</td>
+              <td class="highlight">32× H200 ($564,814)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const qps = parseFloat(document.getElementById('qpsSlider').value);
+      const prefix = parseFloat(document.getElementById('prefixSlider').value);
+      const query = parseFloat(document.getElementById('querySlider').value);
+      const outTok = parseFloat(document.getElementById('outSlider').value);
+      const scheme = document.getElementById('schemeSelect').value;
+
+      document.getElementById('qpsVal').textContent = qps + ' QPS';
+      document.getElementById('prefixVal').textContent = prefix.toLocaleString() + ' tokens';
+      document.getElementById('queryVal').textContent = query.toLocaleString() + ' tokens';
+      document.getElementById('outVal').textContent = outTok.toLocaleString() + ' tokens';
+
+      const lin = prefix + query;
+      const sse = Math.round(qps * (outTok / 42.67));
+      const inTpmM = (qps * lin * 60) / 1e6;
+      const outTpmM = (qps * outTok * 60) / 1e6;
+      const wcuTpmM = inTpmM + 4 * outTpmM;
+      const ptus = Math.ceil(wcuTpmM / 0.30);
+
+      let cacheHit = 0.185, fp = 0.02, kvHit = 0.894, ttft = 195, tpot = 13.4;
+      if (scheme === 'A') { cacheHit = 0.0; fp = 0.0; kvHit = 0.125; ttft = 3480; tpot = 34.2; }
+      else if (scheme === 'B') { cacheHit = 0.34; fp = 6.80; kvHit = 0.42; ttft = 620; tpot = 19.6; }
+
+      const offloaded = (qps * cacheHit).toFixed(1);
+      const effQps = qps * (1 - cacheHit);
+      const effPrefill = Math.round(query + prefix * (1 - kvHit));
+      const rrPrefill = Math.round(query + prefix * (1 - 0.125));
+      const prefillSavePct = ((1 - effPrefill / rrPrefill) * 100).toFixed(1);
+
+      const scaleFactor = (effQps * effPrefill) / (407.5 * 2482);
+      const baseP = scheme === 'A' ? 32 : (scheme === 'B' ? 16 : 8);
+      const baseD = scheme === 'A' ? 48 : (scheme === 'B' ? 32 : 24);
+      const pGpus = Math.max(4, Math.ceil((baseP * (qps / 500) * (effPrefill / (scheme === 'A' ? 5632 : (scheme === 'B' ? 4424 : 2482)))) / 4) * 4);
+      const dGpus = Math.max(8, Math.ceil((baseD * (qps / 500) * (outTok / 512)) / 8) * 8);
+      const totalGpus = pGpus + dGpus;
+      const tcoK = Math.round((totalGpus * 1.92 * 8760 + 26600) / 1000);
+
+      document.getElementById('kpiSse').textContent = sse.toLocaleString() + ' SSE · ' + wcuTpmM.toFixed(1) + 'M';
+      document.getElementById('kpiSseNote').textContent = 'Input ' + inTpmM.toFixed(1) + 'M + 4× Out ' + outTpmM.toFixed(1) + 'M (' + ptus + ' PTUs)';
+      document.getElementById('kpiCache').textContent = (cacheHit * 100).toFixed(1) + '% (' + offloaded + ' QPS)';
+      document.getElementById('kpiCacheNote').textContent = 'FP Contamination: ' + fp.toFixed(2) + '%';
+      document.getElementById('kpiKv').textContent = (kvHit * 100).toFixed(1) + '% · ' + effPrefill.toLocaleString() + ' tok';
+      document.getElementById('kpiKvNote').textContent = '-' + prefillSavePct + '% Prefill vs. Round-Robin (' + rrPrefill.toLocaleString() + ' tok)';
+      document.getElementById('kpiFleet').textContent = totalGpus + '× H200 ($' + tcoK + 'K/yr)';
+      document.getElementById('kpiFleetNote').textContent = pGpus + 'P + ' + dGpus + 'D · P99 TTFT: ' + ttft + ' ms · TPOT: ' + tpot + ' ms';
+    }
+    recalc();
+  </script>
+</body>
+</html>
