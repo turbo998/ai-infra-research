@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+  <title>#683 · 企业 400G/800G 智算高速网络 (IB NDR vs. RoCEv2)、algbw→busbw 换算、双队列 DSCP 隔离与逐层 KV 传输精学实验舱</title>
+  <style>
+    :root {
+      --bg: #070d19;
+      --panel: #111c2d;
+      --card: #18263c;
+      --border: #293d5c;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --blue: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --purple: #a78bfa;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding: 20px;
+    }
+    .wrap { max-width: 1360px; margin: 0 auto; }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 18px 22px;
+      background: linear-gradient(135deg, #111c2d, #1e293b);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      margin-bottom: 20px;
+    }
+    .badge {
+      display: inline-block;
+      background: rgba(56,189,248,0.15);
+      color: var(--blue);
+      border: 1px solid rgba(56,189,248,0.35);
+      padding: 3px 10px;
+      border-radius: 99px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    h1 { font-size: 1.45rem; font-weight: 800; color: #fff; }
+    .lang-btn {
+      background: var(--card);
+      color: var(--blue);
+      border: 1px solid var(--blue);
+      padding: 8px 16px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 0.88rem;
+    }
+    .takeaways {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    @media (max-width: 980px) { .takeaways { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 600px) { .takeaways { grid-template-columns: 1fr; } }
+    .tk-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .tk-card .k-title { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; }
+    .tk-card .k-num { font-size: 1.55rem; font-weight: 800; margin: 4px 0; color: var(--green); }
+    .tk-card .k-desc { font-size: 0.82rem; color: var(--muted); }
+    .section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+      margin-bottom: 20px;
+    }
+    .section h2 { font-size: 1.15rem; color: var(--blue); margin-bottom: 14px; }
+    .grid-2 { display: grid; grid-template-columns: 400px 1fr; gap: 20px; }
+    @media (max-width: 1024px) { .grid-2 { grid-template-columns: 1fr; } }
+    .ctrl { margin-bottom: 13px; }
+    .ctrl label { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+    .ctrl label b { color: var(--text); }
+    input[type="range"], select {
+      width: 100%;
+      padding: 7px;
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 10px; }
+    th, td { padding: 10px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); background: rgba(24,38,60,0.7); }
+    .bar-group { margin: 10px 0; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 0.82rem; margin-bottom: 4px; }
+    .bar-track { height: 14px; background: var(--card); border-radius: 7px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 7px; transition: width 0.2s; }
+    .pill-ok { background: rgba(52,211,153,0.15); color: var(--green); padding: 2px 8px; border-radius: 99px; font-size: 0.75rem; font-weight: 700; }
+    .pill-err { background: rgba(248,113,113,0.15); color: var(--red); padding: 2px 8px; border-radius: 99px; font-size: 0.75rem; font-weight: 700; }
+    svg { width: 100%; height: auto; border-radius: 10px; background: #0b1120; border: 1px solid var(--border); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div>
+        <span class="badge">Playbook #683 · Interactive AI Network &amp; PD KV Transfer Sizer Lab</span>
+        <h1 data-zh="企业 400G/800G 智算网络 (IB NDR vs. RoCEv2)、algbw→busbw 换算、双队列 DSCP 隔离与逐层 KV 传输沙盘"
+            data-en="Enterprise 400G/800G AI RDMA Network (IB NDR vs. RoCEv2), algbw→busbw Math, Dual-DSCP QoS &amp; Layer-Wise KV Lab">
+          企业 400G/800G 智算网络 (IB NDR vs. RoCEv2)、algbw→busbw 换算、双队列 DSCP 隔离与逐层 KV 传输沙盘
+        </h1>
+      </div>
+      <button class="lang-btn" id="langBtn" onclick="toggleLang()">Switch to English</button>
+    </div>
+
+    <!-- Executive KPI Cards -->
+    <div class="takeaways">
+      <div class="tk-card">
+        <div class="k-title" data-zh="单网卡有效总线带宽 (BusBW)" data-en="Sustained NIC BusBW">单网卡有效总线带宽 (BusBW)</div>
+        <div class="k-num" id="top_busbw">45.6 GB/s</div>
+        <div class="k-desc" data-zh="Flowlet DLB + 极早期 ECN 达 91.2% 线速（较静态 ECMP 21.4 GB/s 提升 2.13×）"
+             data-en="91.2% efficiency via Flowlet DLB + Early ECN (2.13× vs. Static ECMP 21.4 GB/s)">Flowlet DLB + 极早期 ECN 达 91.2% 线速（较静态 ECMP 21.4 GB/s 提升 2.13×）</div>
+      </div>
+      <div class="tk-card">
+        <div class="k-title" data-zh="裸露 P→D KV P99 传输耗时" data-en="Exposed P→D KV P99 Latency">裸露 P→D KV P99 传输耗时</div>
+        <div class="k-num" id="top_kv">4.09 ms</div>
+        <div class="k-desc" data-zh="NIXL/Mooncake 逐层异步传输隐藏 88.5% 耗时（较整块串行 59.8 ms 削减 -93.2%）"
+             data-en="88.5% overlapped behind Prefill compute (-93.2% vs. 59.8 ms serial burst)">NIXL/Mooncake 逐层异步传输隐藏 88.5% 耗时（较整块串行 59.8 ms 削减 -93.2%）</div>
+      </div>
+      <div class="tk-card">
+        <div class="k-title" data-zh="P99 TTFT / P99 TPOT" data-en="P99 TTFT / P99 TPOT">P99 TTFT / P99 TPOT</div>
+        <div class="k-num" id="top_lat">235 / 14.8 ms</div>
+        <div class="k-desc" data-zh="TC6 严苛优先级保护 Decode All-to-All（14.6 µs/层），彻底消除 PFC 死锁风暴"
+             data-en="TC6 Strict Priority protects Decode All-to-All (14.6 µs/layer), 0 PFC storms">TC6 严苛优先级保护 Decode All-to-All（14.6 µs/层），彻底消除 PFC 死锁风暴</div>
+      </div>
+      <div class="tk-card">
+        <div class="k-title" data-zh="H200 机队规模与年度 TCO" data-en="H200 Fleet &amp; Annual TCO">H200 机队规模与年度 TCO</div>
+        <div class="k-num" id="top_tco">48× H200 ($0.97M)</div>
+        <div class="k-desc" data-zh="较 Scheme A (96卡) 每年立省 $915,072；较 IB NDR (64卡) 每年立省 $509,464"
+             data-en="Saves $915,072/yr vs. Scheme A (96 GPUs) &amp; $509,464/yr vs. IB NDR (64 GPUs)">较 Scheme A (96卡) 每年立省 $915,072；较 IB NDR (64卡) 每年立省 $509,464</div>
+      </div>
+    </div>
+
+    <!-- Section 1: Interactive Topology & Dual-DSCP SVG -->
+    <div class="section">
+      <h2 data-zh="1. 8 轨 1:1 无收敛拓扑 + GPUDirect RDMA 零拷贝 + TC6/TC3 双队列隔离全景图"
+          data-en="1. 8-Rail 1:1 Non-Blocking Topology + GPUDirect RDMA Zero-Copy + TC6/TC3 Dual-QoS Architecture">
+        1. 8 轨 1:1 无收敛拓扑 + GPUDirect RDMA 零拷贝 + TC6/TC3 双队列隔离全景图
+      </h2>
+      <svg viewBox="0 0 1200 320">
+        <rect width="1200" height="320" fill="#0b1120"/>
+        <!-- Prefill Node -->
+        <rect x="24" y="24" width="330" height="272" rx="10" fill="#111c2d" stroke="#38bdf8" stroke-width="1.5"/>
+        <text x="40" y="52" fill="#38bdf8" font-size="14" font-weight="700">Prefill Node (8× H200 · NVLink 4 900 GB/s)</text>
+        <rect x="40" y="68" width="298" height="58" rx="8" fill="#18263c" stroke="#334155"/>
+        <text x="54" y="92" fill="#f8fafc" font-size="12" font-weight="700">80-Layer FP8 KV Cache (1,342.18 MB / 16K req)</text>
+        <text x="54" y="112" fill="#34d399" font-size="11">Layer l Done → Async NIXL Write (16.78 MB/Layer)</text>
+        <rect x="40" y="142" width="298" height="52" rx="8" fill="#064e3b" stroke="#10b981"/>
+        <text x="54" y="165" fill="#a7f3d0" font-size="12" font-weight="700">PCIe Gen5 Switch (ACS Off + nvidia-peermem)</text>
+        <text x="54" y="183" fill="#d1fae5" font-size="11">GPUDirect BAR1 Zero-Copy → 8× 400G ConnectX-7</text>
+        <text x="40" y="225" fill="#94a3b8" font-size="11">• Layer-Wise Overlap: 88.5% Hidden Behind Compute</text>
+        <text x="40" y="247" fill="#38bdf8" font-size="12" font-weight="700">• Exposed Final-Layer KV Tail: Only 4.09 ms!</text>
+
+        <!-- Rail Switch Center -->
+        <rect x="410" y="24" width="380" height="272" rx="10" fill="#111c2d" stroke="#fbbf24" stroke-width="1.5"/>
+        <text x="428" y="52" fill="#fbbf24" font-size="14" font-weight="700">8-Rail 1:1 AI Ethernet Switch (DLB + Early ECN)</text>
+        <rect x="428" y="70" width="344" height="96" rx="8" fill="#1e1b4b" stroke="#818cf8"/>
+        <text x="444" y="94" fill="#a5b4fc" font-size="12.5" font-weight="700">TC6 (DSCP 46) · Strict Priority (Mice Flows)</text>
+        <text x="444" y="116" fill="#e2e8f0" font-size="11.5">• Decode Wide-EP All-to-All &amp; TP (&lt; 256 KiB)</text>
+        <text x="444" y="136" fill="#34d399" font-size="11.5" font-weight="700">• Queue &lt; 48 KB · 0 PFC · 14.6 µs/layer P99</text>
+
+        <rect x="428" y="180" width="344" height="100" rx="8" fill="#064e3b" stroke="#10b981"/>
+        <text x="444" y="204" fill="#6ee7b7" font-size="12.5" font-weight="700">TC3 (DSCP 26) · DWRR 70% + Early ECN (KV)</text>
+        <text x="444" y="226" fill="#e2e8f0" font-size="11.5">• P→D KV RDMA Write (2.10 MB/NIC/Layer)</text>
+        <text x="444" y="246" fill="#e2e8f0" font-size="11.5">• WRED: Kmin=128KB, Kmax=1MB, Pmax=10%</text>
+        <text x="444" y="266" fill="#38bdf8" font-size="11.5" font-weight="700">• Sustained 45.6 GB/s/NIC · Peak Queue 380 KB</text>
+
+        <!-- Decode Node -->
+        <rect x="846" y="24" width="330" height="272" rx="10" fill="#111c2d" stroke="#34d399" stroke-width="1.5"/>
+        <text x="862" y="52" fill="#34d399" font-size="14" font-weight="700">Decode Pool (Wide-EP + MTP Speculative)</text>
+        <rect x="862" y="68" width="298" height="58" rx="8" fill="#18263c" stroke="#334155"/>
+        <text x="876" y="92" fill="#f8fafc" font-size="12" font-weight="700">Pre-Allocated PagedKV HBM3e Target</text>
+        <text x="876" y="112" fill="#38bdf8" font-size="11">Starts First Decode Step 4.09 ms After Prefill</text>
+        <rect x="862" y="142" width="298" height="52" rx="8" fill="#1e1b4b" stroke="#818cf8"/>
+        <text x="876" y="165" fill="#c7d2fe" font-size="12" font-weight="700">DeepEP Cross-Node Dispatch &amp; Combine</text>
+        <text x="876" y="183" fill="#a5b4fc" font-size="11">Protected in TC6 → Only 0.85 ms/step Net Stall</text>
+        <text x="862" y="225" fill="#34d399" font-size="12" font-weight="700">• P99 TTFT: 235 ms (6.30× Faster vs Scheme A)</text>
+        <text x="862" y="247" fill="#34d399" font-size="12" font-weight="700">• P99 TPOT: 14.8 ms · 48× H200 (99.5% Goodput)</text>
+      </svg>
+    </div>
+
+    <!-- Section 2: Interactive Sizer & Queue Simulator -->
+    <div class="section">
+      <h2 data-zh="2. 交互式智算网络容量、algbw→busbw 与双队列延迟沙盘（拖动滑块实时重算）"
+          data-en="2. Interactive AI Network Capacity, algbw→busbw &amp; Dual-Queue Latency Sandbox">
+        2. 交互式智算网络容量、algbw→busbw 与双队列延迟沙盘（拖动滑块实时重算）
+      </h2>
+      <div class="grid-2">
+        <div>
+          <div class="ctrl">
+            <label><span data-zh="业务并发请求率 (QPS)" data-en="Cluster Request Rate (QPS)">业务并发请求率 (QPS)</span> <b id="lbl_qps">320 QPS</b></label>
+            <input type="range" id="in_qps" min="80" max="800" step="20" value="320" />
+          </div>
+          <div class="ctrl">
+            <label><span data-zh="输入上下文长度 (L_in)" data-en="Input Context Length (L_in)">输入上下文长度 (L_in)</span> <b id="lbl_lin">16,384 tok</b></label>
+            <input type="range" id="in_lin" min="4096" max="65536" step="4096" value="16384" />
+          </div>
+          <div class="ctrl">
+            <label><span data-zh="Prefix Cache 命中率" data-en="Prefix Cache Hit Rate">Prefix Cache 命中率</span> <b id="lbl_hit">65%</b></label>
+            <input type="range" id="in_hit" min="0" max="90" step="5" value="65" />
+          </div>
+          <div class="ctrl">
+            <label><span data-zh="单卡 RDMA 网卡速率 (8 NIC/机)" data-en="Per-GPU NIC Speed (8 NICs/Node)">单卡 RDMA 网卡速率 (8 NIC/机)</span> <b id="lbl_nic">400G (50 GB/s)</b></label>
+            <select id="in_nic">
+              <option value="50" selected>400G IB NDR / RoCEv2 (50 GB/s/NIC)</option>
+              <option value="100">800G IB XDR / UEC (100 GB/s/NIC)</option>
+              <option value="25">200G HDR / RoCEv2 (25 GB/s/NIC)</option>
+            </select>
+          </div>
+          <div class="ctrl">
+            <label><span data-zh="逐层 KV 异步重叠率 (Layer-Wise Overlap)" data-en="Layer-Wise KV Overlap Ratio">逐层 KV 异步重叠率 (Layer-Wise Overlap)</span> <b id="lbl_ovl">88.5%</b></label>
+            <input type="range" id="in_ovl" min="0" max="92" step="0.5" value="88.5" />
+          </div>
+          <div class="ctrl">
+            <label><span data-zh="集合通信并行组规模 (N 或 E)" data-en="Collective Group Size (N or E)">集合通信并行组规模 (N 或 E)</span> <b id="lbl_grp">32 GPUs</b></label>
+            <input type="range" id="in_grp" min="4" max="64" step="4" value="32" />
+          </div>
+        </div>
+
+        <div>
+          <div class="bar-group">
+            <div class="bar-head"><span>Scheme A (2:1 RoCEv2 + Static ECMP + Shared Queue) P99 TTFT</span><strong id="bar_a_txt">1,480 ms</strong></div>
+            <div class="bar-track"><div class="bar-fill" id="bar_a" style="width:100%;background:#f87171;"></div></div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-head"><span>Scheme B (1:1 400G IB NDR + AR + Stop-and-Copy KV) P99 TTFT</span><strong id="bar_b_txt">342 ms</strong></div>
+            <div class="bar-track"><div class="bar-fill" id="bar_b" style="width:23.1%;background:#38bdf8;"></div></div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-head"><span>Scheme C (#683 1:1 AI RoCEv2 + DLB + TC6/TC3 + Layer KV) P99 TTFT</span><strong id="bar_c_txt">235 ms</strong></div>
+            <div class="bar-track"><div class="bar-fill" id="bar_c" style="width:15.9%;background:#34d399;"></div></div>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th data-zh="网络架构方案" data-en="Network Scheme">网络架构方案</th>
+                <th data-zh="单卡有效 BusBW" data-en="Eff. BusBW/NIC">单卡有效 BusBW</th>
+                <th data-zh="峰值队列 / PFC" data-en="Peak Queue / PFC">峰值队列 / PFC</th>
+                <th data-zh="裸露 KV P99" data-en="Exposed KV P99">裸露 KV P99</th>
+                <th data-zh="P99 TTFT / TPOT" data-en="P99 TTFT / TPOT">P99 TTFT / TPOT</th>
+                <th data-zh="机队规模与年化 TCO" data-en="Fleet &amp; Annual TCO">机队规模与年化 TCO</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Scheme A: 2:1 RoCEv2 (ECMP+1Q)</strong></td>
+                <td id="tb_a_bw">21.4 GB/s (42.8%)</td>
+                <td>18,450 KB / 1,420/m <span class="pill-err">PFC Storm</span></td>
+                <td id="tb_a_kv">59.80 ms</td>
+                <td id="tb_a_lat">1,480 / 68.5 ms</td>
+                <td id="tb_a_tco">96× H200 ($1.89M/yr)</td>
+              </tr>
+              <tr>
+                <td><strong>Scheme B: 1:1 IB NDR (Stop-Copy)</strong></td>
+                <td id="tb_b_bw">47.1 GB/s (94.2%)</td>
+                <td>420 KB / 0/m <span class="pill-ok">Lossless</span></td>
+                <td id="tb_b_kv">35.62 ms</td>
+                <td id="tb_b_lat">342 / 16.4 ms</td>
+                <td id="tb_b_tco">64× H200 ($1.48M/yr)</td>
+              </tr>
+              <tr>
+                <td><strong>Scheme C (#683): AI RoCEv2+LayerKV</strong></td>
+                <td id="tb_c_bw">45.6 GB/s (91.2%)</td>
+                <td>380 KB / 0/m <span class="pill-ok">TC6/TC3 ECN</span></td>
+                <td id="tb_c_kv">4.09 ms</td>
+                <td id="tb_c_lat">235 / 14.8 ms</td>
+                <td id="tb_c_tco">48× H200 ($0.97M/yr)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 3: Collective algbw -> busbw Calculator Table -->
+    <div class="section">
+      <h2 data-zh="3. 五大集合通信原语 algbw → busbw 精确换算表"
+          data-en="3. Exact Collective Primitive algbw → busbw Conversion Reference">
+        3. 五大集合通信原语 algbw → busbw 精确换算表
+      </h2>
+      <table>
+        <thead>
+          <tr>
+            <th data-zh="集合通信原语" data-en="Collective Primitive">集合通信原语</th>
+            <th data-zh="换算公式" data-en="Multiplier Formula">换算公式</th>
+            <th data-zh="当前放大系数" data-en="Current Factor">当前放大系数</th>
+            <th data-zh="典型消息体积" data-en="Payload">典型消息体积</th>
+            <th data-zh="目标完成耗时" data-en="Target Latency">目标完成耗时</th>
+            <th data-zh="所需物理 BusBW" data-en="Required Physical BusBW">所需物理 BusBW</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>TP AllReduce (NVLS / SHARP Tree)</strong></td>
+            <td><code>busbw = algbw × 1.00</code></td>
+            <td>1.0000×</td>
+            <td>32.0 MB</td>
+            <td>42.0 µs</td>
+            <td><strong>761.90 GB/s</strong> (NVLink 4/5)</td>
+          </tr>
+          <tr>
+            <td><strong>TP AllReduce (Standard Ring)</strong></td>
+            <td><code>busbw = algbw × 2(N−1)/N</code></td>
+            <td id="c_ring">1.9375×</td>
+            <td>32.0 MB</td>
+            <td>68.0 µs</td>
+            <td id="c_ring_bw"><strong>823.53 GB/s</strong></td>
+          </tr>
+          <tr>
+            <td><strong>SP AllGather / ReduceScatter</strong></td>
+            <td><code>busbw = algbw × (N−1)/N</code></td>
+            <td id="c_ag">0.9688×</td>
+            <td>16.0 MB</td>
+            <td>310.0 µs</td>
+            <td id="c_ag_bw"><strong>45.16 GB/s</strong></td>
+          </tr>
+          <tr>
+            <td><strong>MoE Wide-EP All-to-All (Dispatch/Comb)</strong></td>
+            <td><code>busbw = algbw × (E−1)/E</code></td>
+            <td id="c_a2a">0.9688×</td>
+            <td>0.52 MB</td>
+            <td>14.6 µs</td>
+            <td id="c_a2a_bw"><strong>34.51 GB/s</strong></td>
+          </tr>
+          <tr>
+            <td><strong>PD KV Cache RDMA Write (8-Rail Striped)</strong></td>
+            <td><code>busbw = algbw × 1.00</code></td>
+            <td>1.0000×</td>
+            <td id="c_kv_mb">167.77 MB/NIC</td>
+            <td>3,680 µs</td>
+            <td><strong>45.59 GB/s</strong> (400G Rail)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    let currentLang = 'zh';
+    function toggleLang() {
+      currentLang = currentLang === 'zh' ? 'en' : 'zh';
+      document.getElementById('langBtn').textContent = currentLang === 'zh' ? 'Switch to English' : '切换为中文';
+      document.querySelectorAll('[data-zh]').forEach(el => {
+        el.textContent = el.getAttribute(currentLang === 'zh' ? 'data-zh' : 'data-en');
+      });
+    }
+
+    function recalc() {
+      const qps = parseFloat(document.getElementById('in_qps').value);
+      const lin = parseFloat(document.getElementById('in_lin').value);
+      const hit = parseFloat(document.getElementById('in_hit').value) / 100.0;
+      const nic = parseFloat(document.getElementById('in_nic').value);
+      const ovl = parseFloat(document.getElementById('in_ovl').value) / 100.0;
+      const grp = parseFloat(document.getElementById('in_grp').value);
+
+      document.getElementById('lbl_qps').textContent = qps + ' QPS';
+      document.getElementById('lbl_lin').textContent = lin.toLocaleString() + ' tok';
+      document.getElementById('lbl_hit').textContent = Math.round(hit * 100) + '%';
+      document.getElementById('lbl_nic').textContent = (nic * 8) + 'G (' + nic + ' GB/s)';
+      document.getElementById('lbl_ovl').textContent = (ovl * 100).toFixed(1) + '%';
+      document.getElementById('lbl_grp').textContent = grp + ' GPUs';
+
+      const sQps = qps / 320.0;
+      const sLin = lin / 16384.0;
+      const sNic = 50.0 / nic;
+
+      const bwA = (nic * 0.428).toFixed(1);
+      const bwB = (nic * 0.942).toFixed(1);
+      const bwC = (nic * 0.912).toFixed(1);
+
+      const rawB = 35.62 * sLin * sNic;
+      const rawC = 35.58 * sLin * sNic;
+      const kvA = (59.80 * sLin * sNic * ((1 - hit) / 0.35)).toFixed(2);
+      const kvB = rawB.toFixed(2);
+      const kvC = (rawC * (1.0 - ovl)).toFixed(2);
+
+      const prefillMs = 195.0 * sLin;
+      const ttftA = Math.round(prefillMs * 5.2 + parseFloat(kvA) * 7.8);
+      const ttftB = Math.round(prefillMs * 1.57 + parseFloat(kvB));
+      const ttftC = Math.round(prefillMs * 1.18 + parseFloat(kvC));
+
+      const tpotA = (68.5 * Math.pow(sNic, 0.5)).toFixed(1);
+      const tpotB = (16.4 * Math.pow(sNic, 0.3)).toFixed(1);
+      const tpotC = (14.8 * Math.pow(sNic, 0.3)).toFixed(1);
+
+      const gpusC = Math.max(16, Math.ceil((48 * sQps * Math.pow(sLin, 0.65)) / 8) * 8);
+      const gpusB = Math.max(24, Math.ceil(gpusC * (64 / 48) / 8) * 8);
+      const gpusA = Math.max(32, Math.ceil(gpusC * 2.0 / 8) * 8);
+
+      const gpuYr = 16644;
+      const tcoA = Math.round(gpusA * gpuYr + (gpusA / 8) * 24000);
+      const tcoB = Math.round(gpusB * gpuYr + (gpusB / 8) * 51875);
+      const tcoC = Math.round(gpusC * gpuYr + (gpusC / 8) * 28640);
+
+      document.getElementById('top_busbw').textContent = bwC + ' GB/s';
+      document.getElementById('top_kv').textContent = kvC + ' ms';
+      document.getElementById('top_lat').textContent = ttftC + ' / ' + tpotC + ' ms';
+      document.getElementById('top_tco').textContent = gpusC + '× H200 ($' + (tcoC / 1e6).toFixed(2) + 'M)';
+
+      document.getElementById('bar_a_txt').textContent = ttftA.toLocaleString() + ' ms';
+      document.getElementById('bar_b_txt').textContent = ttftB.toLocaleString() + ' ms';
+      document.getElementById('bar_c_txt').textContent = ttftC.toLocaleString() + ' ms';
+      document.getElementById('bar_b').style.width = Math.min(100, (ttftB / ttftA) * 100).toFixed(1) + '%';
+      document.getElementById('bar_c').style.width = Math.min(100, (ttftC / ttftA) * 100).toFixed(1) + '%';
+
+      document.getElementById('tb_a_bw').textContent = bwA + ' GB/s (42.8%)';
+      document.getElementById('tb_b_bw').textContent = bwB + ' GB/s (94.2%)';
+      document.getElementById('tb_c_bw').textContent = bwC + ' GB/s (91.2%)';
+      document.getElementById('tb_a_kv').textContent = kvA + ' ms';
+      document.getElementById('tb_b_kv').textContent = kvB + ' ms';
+      document.getElementById('tb_c_kv').textContent = kvC + ' ms';
+      document.getElementById('tb_a_lat').textContent = ttftA.toLocaleString() + ' / ' + tpotA + ' ms';
+      document.getElementById('tb_b_lat').textContent = ttftB.toLocaleString() + ' / ' + tpotB + ' ms';
+      document.getElementById('tb_c_lat').textContent = ttftC.toLocaleString() + ' / ' + tpotC + ' ms';
+      document.getElementById('tb_a_tco').textContent = gpusA + '× H200 ($' + (tcoA / 1e6).toFixed(2) + 'M/yr)';
+      document.getElementById('tb_b_tco').textContent = gpusB + '× H200 ($' + (tcoB / 1e6).toFixed(2) + 'M/yr)';
+      document.getElementById('tb_c_tco').textContent = gpusC + '× H200 ($' + (tcoC / 1e6).toFixed(2) + 'M/yr)';
+
+      const fRing = (2 * (grp - 1) / grp).toFixed(4);
+      const fAg = ((grp - 1) / grp).toFixed(4);
+      document.getElementById('c_ring').textContent = fRing + '×';
+      document.getElementById('c_ag').textContent = fAg + '×';
+      document.getElementById('c_a2a').textContent = fAg + '×';
+      document.getElementById('c_ring_bw').innerHTML = '<strong>' + (470.59 * fRing).toFixed(2) + ' GB/s</strong>';
+      document.getElementById('c_ag_bw').innerHTML = '<strong>' + (51.61 * fAg).toFixed(2) + ' GB/s</strong>';
+      document.getElementById('c_a2a_bw').innerHTML = '<strong>' + (35.62 * fAg).toFixed(2) + ' GB/s</strong>';
+      document.getElementById('c_kv_mb').textContent = (167.77 * sLin).toFixed(2) + ' MB/NIC';
+    }
+
+    ['in_qps', 'in_lin', 'in_hit', 'in_nic', 'in_ovl', 'in_grp'].forEach(id => {
+      document.getElementById(id).addEventListener('input', recalc);
+    });
+    recalc();
+  </script>
+</body>
+</html>
