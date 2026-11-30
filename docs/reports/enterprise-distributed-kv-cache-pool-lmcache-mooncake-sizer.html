@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>Enterprise Distributed KV Cache Pool (LMCache / Mooncake / Dynamo KVBM) &amp; CacheBlend Sizer (#677)</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --panel: #111827;
+    --card: #1e293b;
+    --border: #334155;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --cyan: #38bdf8;
+    --green: #10b981;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --purple: #a855f7;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.55;
+    padding: 28px;
+  }
+  .container { max-width: 1280px; margin: 0 auto; }
+  .badge {
+    display: inline-block;
+    background: rgba(56,189,248,0.14);
+    color: var(--cyan);
+    border: 1px solid rgba(56,189,248,0.35);
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    margin-bottom: 10px;
+  }
+  h1 { font-size: 26px; font-weight: 800; margin-bottom: 8px; }
+  .sub { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
+  .grid { display: grid; grid-template-columns: 380px 1fr; gap: 20px; margin-bottom: 24px; }
+  @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+  }
+  .panel h2 { font-size: 16px; color: var(--cyan); margin-bottom: 14px; }
+  .ctrl { margin-bottom: 14px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 5px; color: #cbd5e1; }
+  .ctrl input[type="range"], .ctrl select {
+    width: 100%;
+    accent-color: var(--cyan);
+    background: var(--card);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px;
+  }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+  @media (max-width: 780px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+  .kpi {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+  }
+  .kpi .lbl { font-size: 11.5px; color: var(--muted); text-transform: uppercase; }
+  .kpi .val { font-size: 22px; font-weight: 800; margin-top: 4px; color: var(--cyan); }
+  .kpi .note { font-size: 11.5px; color: #cbd5e1; margin-top: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 10px 8px; text-align: left; }
+  th { color: var(--cyan); font-size: 12px; text-transform: uppercase; background: rgba(15,23,42,0.7); }
+  tr.rec { background: rgba(16,185,129,0.12); }
+  .bar-row { margin-bottom: 10px; }
+  .bar-meta { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+  .bar-track { height: 12px; background: #0f172a; border-radius: 6px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 6px; transition: width 0.25s; }
+</style>
+</head>
+<body>
+<div class="container">
+  <span class="badge">PLAYBOOK #677 · INTERACTIVE SIZER &amp; CROSSOVER CALCULATOR</span>
+  <h1>企业级三级分布式 KV Cache 内存池（LMCache / Mooncake / Dynamo KVBM）与 CacheBlend 容量计算器</h1>
+  <p class="sub">Interactive Sizing Tool for L1 GPU HBM3e + L2 400G GPUDirect RDMA Host Pinned DDR5 + L3 PCIe Gen5 NVMe GDS &amp; CacheBlend Non-Prefix RAG Reuse</p>
+
+  <div class="grid">
+    <div class="panel">
+      <h2>1. 业务负载与硬件链路参数 (Workload &amp; Fabric)</h2>
+      <div class="ctrl">
+        <label><span>在线请求吞吐 (QPS)</span><strong id="vQps">180 QPS</strong></label>
+        <input type="range" id="sQps" min="20" max="500" step="10" value="180">
+      </div>
+      <div class="ctrl">
+        <label><span>平均上下文长度 (L_ctx Tokens)</span><strong id="vCtx">24,576</strong></label>
+        <input type="range" id="sCtx" min="4096" max="65536" step="2048" value="24576">
+      </div>
+      <div class="ctrl">
+        <label><span>5分钟窗口活跃多轮会话数</span><strong id="vSess">1,500</strong></label>
+        <input type="range" id="sSess" min="200" max="5000" step="100" value="1500">
+      </div>
+      <div class="ctrl">
+        <label><span>KV Cache 量化精度</span><strong id="vPrec">FP8 E4M3 (160 KiB/tok)</strong></label>
+        <select id="sPrec">
+          <option value="1" selected>FP8 E4M3 (1 Byte/elem · 160 KiB/tok @ 70B)</option>
+          <option value="2">BF16 / FP16 (2 Bytes/elem · 320 KiB/tok @ 70B)</option>
+        </select>
+      </div>
+      <div class="ctrl">
+        <label><span>外部 KV 池传输链路 (Offload Link)</span><strong id="vLink">89.0 GB/s</strong></label>
+        <select id="sLink">
+          <option value="89.0" selected>L2: 双轨 400G GPUDirect RDMA Pinned DDR5 (89.0 GB/s)</option>
+          <option value="28.0">L3: 8x PCIe Gen5 NVMe RAID0 via GDS (28.0 GB/s)</option>
+          <option value="2.2">Trap: 25GbE TCP / Redis Serde (2.2 GB/s &lt; B_crit!)</option>
+        </select>
+      </div>
+      <div class="ctrl">
+        <label><span>非前缀 RAG 块复用模式</span><strong id="vRag">CacheBlend (84.6%)</strong></label>
+        <select id="sRag">
+          <option value="1" selected>开启 CacheBlend (15% 高偏差 Token 选择性重算 + RoPE 旋转)</option>
+          <option value="0">仅传统严格前缀匹配 (Strict Token-0 Prefix Match Only)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>2. 实时容量水位、盈亏平衡带宽 $B_{\text{crit}}$ 与 TCO 测算结果</h2>
+      <div class="kpis">
+        <div class="kpi">
+          <div class="lbl">单会话 KV / 5分钟工作集</div>
+          <div class="val" id="kKvSize">3.84 GB</div>
+          <div class="note" id="kWorkSet">5分钟工作集: 5.76 TB</div>
+        </div>
+        <div class="kpi">
+          <div class="lbl">盈亏平衡带宽 B_crit</div>
+          <div class="val" id="kBcrit">3.25 GB/s</div>
+          <div class="note" id="kPullTime">裸拉取 43.1 ms / 暴露 12.1 ms</div>
+        </div>
+        <div class="kpi">
+          <div class="lbl">全局有效 KV 复用率</div>
+          <div class="val" id="kReuse" style="color:var(--green)">91.4%</div>
+          <div class="note" id="kTtft">P99 TTFT: 215 ms (12.5x)</div>
+        </div>
+        <div class="kpi">
+          <div class="lbl">推荐 H200 规模 (TP=2)</div>
+          <div class="val" id="kGpus" style="color:var(--green)">20x H200</div>
+          <div class="note" id="kSavings">较无状态 64 卡节省 68.8%</div>
+        </div>
+      </div>
+
+      <div class="bar-row">
+        <div class="bar-meta"><span>GPU 全量重算 Prefill 耗时 (T_recompute)</span><strong id="bRecTxt">1,180.0 ms</strong></div>
+        <div class="bar-track"><div class="bar-fill" id="bRecBar" style="width:68%;background:var(--amber)"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span>KV 卸载拉取裸耗时 / 80 层流水线暴露耗时 (T_pull_raw / T_exposed)</span><strong id="bPullTxt">43.1 ms / 12.1 ms (✅ 27.4x 加速)</strong></div>
+        <div class="bar-track"><div class="bar-fill" id="bPullBar" style="width:4%;background:var(--green)"></div></div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>架构方案 (Llama-3.3-70B-FP8)</th>
+            <th>L1/L2/L3 命中率</th>
+            <th>非前缀 RAG 复用</th>
+            <th>24K 拉取/重算</th>
+            <th>P99 TTFT</th>
+            <th>所需 H200</th>
+            <th>年化总 TCO</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>架构 A：无状态轮询 + 仅本地 HBM</td>
+            <td>14.5% / 0% / 0%</td>
+            <td>7.8%</td>
+            <td>重算 1,180 ms</td>
+            <td>2,680 ms</td>
+            <td>64x H200</td>
+            <td>$1,065,088/yr</td>
+          </tr>
+          <tr>
+            <td>架构 B：前缀亲和路由 + 仅本地 HBM</td>
+            <td>42.0% / 0% / 0%</td>
+            <td>7.8%</td>
+            <td>重算 1,180 ms</td>
+            <td>1,340 ms</td>
+            <td>44x H200</td>
+            <td>$732,248/yr</td>
+          </tr>
+          <tr>
+            <td>架构 C：25GbE TCP / Redis 卸载陷阱</td>
+            <td>36.0% / 44.0% / 0%</td>
+            <td>7.8%</td>
+            <td style="color:var(--red)">拉取 1,745.5 ms ❌</td>
+            <td>1,920 ms</td>
+            <td>52x H200</td>
+            <td>$898,400/yr</td>
+          </tr>
+          <tr class="rec">
+            <td><strong>架构 D：RDMA+GDS 三级池 + CacheBlend</strong></td>
+            <td><strong>38.4% / 41.2% / 11.8%</strong></td>
+            <td><strong>84.6%</strong></td>
+            <td style="color:var(--green)"><strong>暴露 12.1 ms ✅</strong></td>
+            <td><strong>215 ms</strong></td>
+            <td><strong>20x H200</strong></td>
+            <td><strong>$358,480/yr (-66.3%)</strong></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function updateSizer() {
+  const qps = parseFloat(document.getElementById('sQps').value);
+  const ctx = parseInt(document.getElementById('sCtx').value, 10);
+  const sess = parseInt(document.getElementById('sSess').value, 10);
+  const prec = parseInt(document.getElementById('sPrec').value, 10);
+  const linkBw = parseFloat(document.getElementById('sLink').value);
+  const cb = document.getElementById('sRag').value === '1';
+
+  document.getElementById('vQps').textContent = qps + ' QPS';
+  document.getElementById('vCtx').textContent = ctx.toLocaleString() + ' Tok';
+  document.getElementById('vSess').textContent = sess.toLocaleString();
+  document.getElementById('vPrec').textContent = prec === 1 ? 'FP8 E4M3 (160 KiB/tok)' : 'BF16 (320 KiB/tok)';
+  document.getElementById('vLink').textContent = linkBw.toFixed(1) + ' GB/s';
+  document.getElementById('vRag').textContent = cb ? 'CacheBlend (84.6%)' : 'Strict Prefix (7.8%)';
+
+  const kibPerTok = 160 * prec;
+  const sessionMib = (ctx * kibPerTok) / 1024.0;
+  const sessionGb = sessionMib / 1000.0;
+  const workSetTb = (sess * sessionGb) / 1000.0;
+
+  const scale = ctx / 24576.0;
+  const recomputeMs = 940.0 * scale + 240.0 * scale * scale;
+  const bCrit = sessionGb / (recomputeMs / 1000.0);
+  const rawPullMs = (sessionGb / linkBw) * 1000.0;
+  const overlap = linkBw >= 20.0 ? 0.72 : 0.095;
+  const exposedPullMs = rawPullMs * (1.0 - overlap);
+  const faster = linkBw > bCrit;
+
+  let reuse = cb ? 0.914 : 0.645;
+  if (!faster) reuse = 0.42;
+
+  const unreusedTok = ctx * (1.0 - reuse);
+  const prefillReplicas = Math.ceil((qps * unreusedTok) / (52000.0 * 0.78));
+  const turnDurS = (exposedPullMs + recomputeMs * (1.0 - reuse)) / 1000.0 + 384 * 0.0164;
+  const decodeReplicas = Math.ceil((qps * turnDurS) / (152.0 * 0.78));
+  const totalGpus = Math.max(prefillReplicas, decodeReplicas, 2) * 2;
+  const baselineGpus = Math.max(Math.ceil((qps * ctx * 0.855) / (38500.0 * 0.78)), decodeReplicas) * 2;
+  const savedPct = Math.max(0, ((baselineGpus - totalGpus) / baselineGpus) * 100.0);
+
+  document.getElementById('kKvSize').textContent = sessionGb.toFixed(2) + ' GB';
+  document.getElementById('kWorkSet').textContent = '5分钟工作集: ' + workSetTb.toFixed(2) + ' TB';
+  document.getElementById('kBcrit').textContent = bCrit.toFixed(2) + ' GB/s';
+  document.getElementById('kPullTime').textContent = '裸拉取 ' + rawPullMs.toFixed(1) + ' ms / 暴露 ' + exposedPullMs.toFixed(1) + ' ms';
+  document.getElementById('kReuse').textContent = (reuse * 100.0).toFixed(1) + '%';
+  document.getElementById('kReuse').style.color = faster ? 'var(--green)' : 'var(--red)';
+  const p99Ttft = Math.round(exposedPullMs + recomputeMs * (1.0 - reuse) + 95);
+  document.getElementById('kTtft').textContent = 'P99 TTFT: ' + p99Ttft + ' ms';
+  document.getElementById('kGpus').textContent = totalGpus + 'x H200';
+  document.getElementById('kSavings').textContent = '较无状态 ' + baselineGpus + ' 卡节省 ' + savedPct.toFixed(1) + '%';
+
+  const maxMs = Math.max(recomputeMs, rawPullMs, 1800.0);
+  document.getElementById('bRecTxt').textContent = recomputeMs.toFixed(1) + ' ms';
+  document.getElementById('bRecBar').style.width = Math.min(100, (recomputeMs / maxMs) * 100) + '%';
+  const speedup = (recomputeMs / rawPullMs).toFixed(1);
+  document.getElementById('bPullTxt').textContent = rawPullMs.toFixed(1) + ' ms / 暴露 ' + exposedPullMs.toFixed(1) + ' ms (' + (faster ? '✅ ' + speedup + 'x 加速' : '❌ 慢于重算!') + ')';
+  document.getElementById('bPullBar').style.width = Math.min(100, Math.max(2, (rawPullMs / maxMs) * 100)) + '%';
+  document.getElementById('bPullBar').style.background = faster ? 'var(--green)' : 'var(--red)';
+}
+['sQps','sCtx','sSess','sPrec','sLink','sRag'].forEach(id => document.getElementById(id).addEventListener('input', updateSizer));
+updateSizer();
+</script>
+</body>
+</html>

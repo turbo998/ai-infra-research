@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>H5 精读实验室 #677 · 跨实例分布式 KV Cache 内存池（LMCache / Mooncake / Dynamo KVBM）与 CacheBlend 容量沙盘</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #0f172a;
+    --card: #1e293b;
+    --border: #334155;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --cyan: #38bdf8;
+    --green: #10b981;
+    --amber: #f59e0b;
+    --red: #f43f5e;
+    --purple: #c084fc;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.6;
+    padding: 20px;
+  }
+  .wrap { max-width: 1240px; margin: 0 auto; }
+  .top-nav {
+    display: flex; justify-content: space-between; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px 18px; margin-bottom: 20px; flex-wrap: wrap; gap: 10px;
+  }
+  .top-nav a { color: var(--cyan); text-decoration: none; font-size: 13px; font-weight: 600; margin-right: 14px; }
+  .lang-btn {
+    background: var(--card); color: var(--text); border: 1px solid var(--cyan);
+    border-radius: 8px; padding: 5px 12px; cursor: pointer; font-size: 12px; font-weight: 700;
+  }
+  .hero {
+    background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
+    border: 1px solid var(--border); border-radius: 16px; padding: 26px; margin-bottom: 22px;
+  }
+  .tag {
+    display: inline-block; background: rgba(56,189,248,0.15); color: var(--cyan);
+    border: 1px solid rgba(56,189,248,0.4); border-radius: 999px;
+    padding: 3px 12px; font-size: 12px; font-weight: 700; margin-bottom: 10px;
+  }
+  h1 { font-size: 25px; font-weight: 800; margin-bottom: 10px; }
+  .hero p { color: #cbd5e1; font-size: 14px; }
+  .kpi-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 18px; }
+  @media (max-width: 820px) { .kpi-strip { grid-template-columns: repeat(2, 1fr); } }
+  .kpi-box { background: rgba(15,23,42,0.85); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .kpi-box .k-title { font-size: 11.5px; color: var(--muted); }
+  .kpi-box .k-val { font-size: 22px; font-weight: 800; color: var(--green); margin: 4px 0; }
+  .kpi-box .k-sub { font-size: 11.5px; color: #cbd5e1; }
+  .section {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 16px; padding: 22px; margin-bottom: 22px;
+  }
+  .section h2 { font-size: 18px; color: var(--cyan); margin-bottom: 14px; }
+  .grid-2 { display: grid; grid-template-columns: 380px 1fr; gap: 20px; }
+  @media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; } }
+  .ctrl { margin-bottom: 13px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; color: #cbd5e1; }
+  .ctrl input[type="range"], .ctrl select {
+    width: 100%; accent-color: var(--cyan); background: var(--card);
+    color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px;
+  }
+  .bar-group { margin: 12px 0; }
+  .bar-hdr { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
+  .bar-bg { height: 14px; background: #070b14; border-radius: 7px; overflow: hidden; display: flex; }
+  .seg-l1 { background: var(--green); height: 100%; }
+  .seg-l2 { background: var(--cyan); height: 100%; }
+  .seg-l3 { background: var(--purple); height: 100%; }
+  .seg-miss { background: var(--red); height: 100%; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 12px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; }
+  th { color: var(--cyan); font-size: 11.5px; text-transform: uppercase; }
+  details { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; margin-bottom: 10px; }
+  summary { cursor: pointer; font-weight: 700; font-size: 14px; color: var(--text); }
+  details p { margin-top: 10px; font-size: 13px; color: #cbd5e1; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav class="top-nav">
+    <div>
+      <a href="index.html">← 返回 H5 全景精学馆</a>
+      <a href="ai-infra-learning-hub.html">AI Infra 架构师学习中心</a>
+      <a href="../components/enterprise-distributed-kv-cache-pool-lmcache-mooncake-sizer-faq.md">中文 FAQ</a>
+      <a href="../reports/enterprise-distributed-kv-cache-pool-lmcache-mooncake-sizer-cards.html">7-Card 报告</a>
+    </div>
+    <button class="lang-btn" id="langBtn" onclick="toggleLang()">Switch to English</button>
+  </nav>
+
+  <header class="hero">
+    <span class="tag">PLAYBOOK #677 · H5 INTERACTIVE LAB · LMCACHE / MOONCAKE / DYNAMO KVBM + CACHEBLEND</span>
+    <h1 data-zh="企业级跨实例分布式 KV Cache 内存池与非前缀 RAG 块复用（CacheBlend）精读实验室" data-en="Enterprise Distributed Cross-Instance KV Cache Pool &amp; Non-Prefix RAG Reuse (CacheBlend) Interactive Lab">企业级跨实例分布式 KV Cache 内存池与非前缀 RAG 块复用（CacheBlend）精读实验室</h1>
+    <p data-zh="面向 Cloud &amp; AI Solution Architect：3 分钟看懂为什么 5.76 TB 思考期工作集撑爆单机 HBM、为什么 25GbE Redis 卸载比 GPU 重算还慢 1.48x，以及如何用 400G GPUDirect RDMA + Gen5 NVMe GDS + CacheBlend 将 180 QPS 集群从 64x H200 缩减至 20x H200（年省 $706,608）。" data-en="For Cloud &amp; AI Solution Architects: Understand why a 5.76 TB think-time working set overflows local HBM, why 25GbE Redis KV offload is 1.48x slower than GPU recomputation, and how 400G GPUDirect RDMA + Gen5 NVMe GDS + CacheBlend cuts a 180 QPS fleet from 64x to 20x H200 (-$706,608/yr).">面向 Cloud &amp; AI Solution Architect：3 分钟看懂为什么 5.76 TB 思考期工作集撑爆单机 HBM、为什么 25GbE Redis 卸载比 GPU 重算还慢 1.48x，以及如何用 400G GPUDirect RDMA + Gen5 NVMe GDS + CacheBlend 将 180 QPS 集群从 64x H200 缩减至 20x H200（年省 $706,608）。</p>
+
+    <div class="kpi-strip">
+      <div class="kpi-box">
+        <div class="k-title" data-zh="全局有效 KV 复用率" data-en="Overall Effective KV Reuse">全局有效 KV 复用率</div>
+        <div class="k-val">14.5% → 91.4%</div>
+        <div class="k-sub" data-zh="L1 38.4% + L2 RDMA 41.2% + L3 GDS 11.8%" data-en="L1 38.4% + L2 RDMA 41.2% + L3 GDS 11.8%">L1 38.4% + L2 RDMA 41.2% + L3 GDS 11.8%</div>
+      </div>
+      <div class="kpi-box">
+        <div class="k-title" data-zh="非前缀 RAG 检索块复用" data-en="Non-Prefix RAG Chunk Reuse">非前缀 RAG 检索块复用</div>
+        <div class="k-val">7.8% → 84.6%</div>
+        <div class="k-sub" data-zh="CacheBlend 15% 高偏差 Token 选择性重算" data-en="CacheBlend 15% selective HKVD recompute">CacheBlend 15% 高偏差 Token 选择性重算</div>
+      </div>
+      <div class="kpi-box">
+        <div class="k-title" data-zh="24K 上下文 P99 TTFT" data-en="24K Context P99 TTFT">24K 上下文 P99 TTFT</div>
+        <div class="k-val">2,680 → 215 ms</div>
+        <div class="k-sub" data-zh="12.47x 端到端首字提速 (暴露拉取仅 12.1ms)" data-en="12.47x faster P99 TTFT (12.1ms exposed pull)">12.47x 端到端首字提速 (暴露拉取仅 12.1ms)</div>
+      </div>
+      <div class="kpi-box">
+        <div class="k-title" data-zh="180 QPS 所需 GPU 与年化节省" data-en="180 QPS Fleet &amp; Annual Savings">180 QPS 所需 GPU 与年化节省</div>
+        <div class="k-val">64x → 20x H200</div>
+        <div class="k-sub" data-zh="净省 44 张 H200 (-$706,608/yr, -66.3%)" data-en="Saves 44x H200 (-$706,608/yr, -66.3%)">净省 44 张 H200 (-$706,608/yr, -66.3%)</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Section 1: Inline SVG Architecture Diagram -->
+  <section class="section">
+    <h2 data-zh="1. 三级零拷贝分布式 KV 内存池与 CacheBlend 非前缀融合架构图" data-en="1. 3-Tier Zero-Copy Distributed KV Pool &amp; CacheBlend Architecture Topology">1. 三级零拷贝分布式 KV 内存池与 CacheBlend 非前缀融合架构图</h2>
+    <svg viewBox="0 0 1120 340" width="100%" style="background:#070b14;border:1px solid #334155;border-radius:12px">
+      <rect x="20" y="20" width="320" height="300" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1.5"/>
+      <text x="36" y="48" fill="#38bdf8" font-size="13" font-weight="800">CONTROL PLANE &amp; CACHEBLEND RAG</text>
+      <text x="36" y="74" fill="#f8fafc" font-size="12" font-weight="700">Envoy GIE + Global KV Block Directory</text>
+      <text x="36" y="96" fill="#94a3b8" font-size="11">• 256-Token Block SHA-256 Prefix &amp; Chunk ID</text>
+      <text x="36" y="116" fill="#34d399" font-size="11">• Locality Score: L1 HBM &gt; L2 RDMA &gt; L3 GDS</text>
+      <rect x="36" y="138" width="288" height="164" rx="8" fill="#1e293b" stroke="#a855f7"/>
+      <text x="50" y="162" fill="#e9d5ff" font-size="12" font-weight="700">CacheBlend Non-Prefix RAG Blending</text>
+      <text x="50" y="184" fill="#cbd5e1" font-size="11">Prompt: [Sys] + [Doc_B] + [Doc_D] + [Doc_A]</text>
+      <text x="50" y="206" fill="#f87171" font-size="11">✕ Strict Prefix: Misses Doc_B/D/A (7.8% hit)</text>
+      <text x="50" y="228" fill="#34d399" font-size="11">✓ On-the-Fly RoPE Delta Shift (2.0% cost)</text>
+      <text x="50" y="250" fill="#38bdf8" font-size="11">✓ Layer-1 Filter + 15% HKVD Token Recompute</text>
+      <text x="50" y="274" fill="#fde047" font-size="11.5" font-weight="700">→ 84.6% RAG FLOPs Saved (&lt;0.2% F1 Delta)</text>
+
+      <rect x="368" y="20" width="410" height="300" rx="10" fill="#0f172a" stroke="#10b981" stroke-width="1.5"/>
+      <text x="384" y="48" fill="#10b981" font-size="13" font-weight="800">3-TIER ZERO-COPY KV MEMORY POOL</text>
+      <rect x="384" y="64" width="378" height="72" rx="8" fill="#064e3b" stroke="#34d399"/>
+      <text x="400" y="86" fill="#ecfdf5" font-size="12" font-weight="800">L1 GPU HBM3e (85 GB/Replica · 850 GB Cluster)</text>
+      <text x="400" y="106" fill="#a7f3d0" font-size="11">38.4% Hit · 4.8 TB/s · 0.05 ms Zero-Copy Pointer</text>
+      <text x="400" y="124" fill="#6ee7b7" font-size="10.5">↓↑ Dual-Rail 400G GPUDirect RDMA (89.0 GB/s · 12.1 ms exposed)</text>
+
+      <rect x="384" y="148" width="378" height="72" rx="8" fill="#1e3a8a" stroke="#60a5fa"/>
+      <text x="400" y="170" fill="#eff6ff" font-size="12" font-weight="800">L2 Host Pinned DDR5 Pool (Mooncake / LMCache 4.5 TB)</text>
+      <text x="400" y="190" fill="#bfdbfe" font-size="11">+41.2% Hit · Holds 1,500 Active 5-Min Sessions (Zero Evict)</text>
+      <text x="400" y="208" fill="#93c5fd" font-size="10.5">↓↑ PCIe Gen5 NVMe RAID0 via cuFile GDS (28.0 GB/s · 38.4 ms exposed)</text>
+
+      <rect x="384" y="232" width="378" height="72" rx="8" fill="#581c87" stroke="#c084fc"/>
+      <text x="400" y="254" fill="#faf5ff" font-size="12" font-weight="800">L3 Local PCIe Gen5 NVMe GDS Pool (92.1 TB Corpus KV)</text>
+      <text x="400" y="274" fill="#e9d5ff" font-size="11">+11.8% Hit · 30-Min Paused Sessions &amp; 288K Pre-Computed RAG Chunks</text>
+      <text x="400" y="292" fill="#fde047" font-size="11" font-weight="700">Total Reuse = 38.4% + 41.2% + 11.8% = 91.4%</text>
+
+      <rect x="804" y="20" width="296" height="300" rx="10" fill="#0f172a" stroke="#f59e0b" stroke-width="1.5"/>
+      <text x="820" y="48" fill="#fbbf24" font-size="13" font-weight="800">CROSSOVER LAW (B_crit)</text>
+      <text x="820" y="74" fill="#f8fafc" font-size="11.5" font-family="monospace">B_crit = V_kv(S) / T_recompute(S)</text>
+      <text x="820" y="96" fill="#cbd5e1" font-size="11">• 24K FP8 KV = 3.84 GB (3,840 MiB)</text>
+      <text x="820" y="114" fill="#cbd5e1" font-size="11">• H200 TP=2 Recompute = 1,180 ms</text>
+      <text x="820" y="134" fill="#38bdf8" font-size="12" font-weight="700">→ Break-Even B_crit = 3.25 GB/s</text>
+      <rect x="820" y="150" width="264" height="74" rx="8" fill="#7f1d1d" stroke="#f87171"/>
+      <text x="832" y="170" fill="#fecaca" font-size="11.5" font-weight="700">⛔ Arch C Trap: 25GbE TCP/Redis</text>
+      <text x="832" y="190" fill="#ffffff" font-size="11">2.2 GB/s → 1,745.5 ms &gt; 1,180 ms!</text>
+      <text x="832" y="208" fill="#fca5a5" font-size="10.5">1.48x SLOWER than GPU recomputation</text>
+      <rect x="820" y="234" width="264" height="70" rx="8" fill="#064e3b" stroke="#34d399"/>
+      <text x="832" y="254" fill="#6ee7b7" font-size="11.5" font-weight="700">✅ Arch D: 20x H200 ($358K/yr)</text>
+      <text x="832" y="274" fill="#ffffff" font-size="11">P99 TTFT: 215 ms · P99 TPOT: 16.4 ms</text>
+      <text x="832" y="292" fill="#a7f3d0" font-size="10.5">Saves $706,608/yr vs 64x Stateless H200</text>
+    </svg>
+  </section>
+
+  <!-- Section 2: Interactive Sizer & Bandwidth Crossover Sandbox -->
+  <section class="section">
+    <h2 data-zh="2. 交互式手算沙盘：盈亏平衡带宽 B_crit、三级命中率与 GPU 容量推演" data-en="2. Interactive Sizer Sandbox: Break-Even Bandwidth B_crit, 3-Tier Hit Split &amp; GPU Fleet Sizer">2. 交互式手算沙盘：盈亏平衡带宽 B_crit、三级命中率与 GPU 容量推演</h2>
+    <div class="grid-2">
+      <div>
+        <div class="ctrl">
+          <label><span>业务并发请求率 (QPS)</span><strong id="lblQps">180 QPS</strong></label>
+          <input type="range" id="inQps" min="20" max="500" step="10" value="180">
+        </div>
+        <div class="ctrl">
+          <label><span>平均上下文长度 (Tokens)</span><strong id="lblCtx">24,576</strong></label>
+          <input type="range" id="inCtx" min="4096" max="65536" step="2048" value="24576">
+        </div>
+        <div class="ctrl">
+          <label><span>5分钟活跃多轮会话数</span><strong id="lblSess">1,500</strong></label>
+          <input type="range" id="inSess" min="200" max="5000" step="100" value="1500">
+        </div>
+        <div class="ctrl">
+          <label><span>KV 量化精度</span><strong id="lblPrec">FP8 (160 KiB/tok)</strong></label>
+          <select id="inPrec">
+            <option value="1" selected>FP8 E4M3 (160 KiB/tok · 推荐)</option>
+            <option value="2">BF16 (320 KiB/tok)</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <label><span>KV 卸载传输协议与有效带宽</span><strong id="lblBw">89.0 GB/s</strong></label>
+          <select id="inBw">
+            <option value="89.0" selected>L2: 双轨 400G GPUDirect RDMA (89.0 GB/s)</option>
+            <option value="28.0">L3: 8x PCIe Gen5 NVMe GDS (28.0 GB/s)</option>
+            <option value="2.2">Trap: 25GbE TCP / Redis (2.2 GB/s &lt; B_crit)</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <label><span>非前缀 RAG 块融合引擎</span><strong id="lblCb">CacheBlend 开启</strong></label>
+          <select id="inCb">
+            <option value="1" selected>开启 CacheBlend (15% 选择性重算 + RoPE 旋转)</option>
+            <option value="0">关闭 (仅严格 Token-0 前缀匹配)</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <div class="kpi-strip" style="margin-top:0;margin-bottom:14px">
+          <div class="kpi-box">
+            <div class="k-title">单会话 KV / 5分钟工作集</div>
+            <div class="k-val" id="outKv" style="font-size:18px;color:var(--cyan)">3.84 GB / 5.76 TB</div>
+            <div class="k-sub" id="outBcrit">临界带宽 B_crit: 3.25 GB/s</div>
+          </div>
+          <div class="kpi-box">
+            <div class="k-title">24K 拉取裸耗时 / 流水暴露</div>
+            <div class="k-val" id="outPull" style="font-size:18px">43.1 ms / 12.1 ms</div>
+            <div class="k-sub" id="outSpeedup">较重算 (1,180ms) 快 27.4x</div>
+          </div>
+          <div class="kpi-box">
+            <div class="k-title">全局有效 KV 复用率</div>
+            <div class="k-val" id="outReuse" style="font-size:18px">91.4%</div>
+            <div class="k-sub" id="outTtft">P99 TTFT: 215 ms</div>
+          </div>
+          <div class="kpi-box">
+            <div class="k-title">推荐 H200 卡数与年化 TCO</div>
+            <div class="k-val" id="outGpus" style="font-size:18px">20x H200</div>
+            <div class="k-sub" id="outTco">$358,480/yr (省 $706,608)</div>
+          </div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-hdr">
+            <span>三级缓存命中与重算构成 (绿色 L1 HBM · 蓝色 L2 RDMA · 紫色 L3 GDS · 红色 剩余重算)</span>
+            <strong id="barSplitTxt">L1 38.4% | L2 41.2% | L3 11.8% | 重算 8.6%</strong>
+          </div>
+          <div class="bar-bg">
+            <div class="seg-l1" id="segL1" style="width:38.4%"></div>
+            <div class="seg-l2" id="segL2" style="width:41.2%"></div>
+            <div class="seg-l3" id="segL3" style="width:11.8%"></div>
+            <div class="seg-miss" id="segMiss" style="width:8.6%"></div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>架构方案对比</th>
+              <th>有效复用率</th>
+              <th>24K 拉取/重算</th>
+              <th>P99 TTFT</th>
+              <th>P99 TPOT</th>
+              <th>H200 卡数</th>
+              <th>年化 TCO</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Arch A: 无状态轮询 + 本地 HBM</td>
+              <td>14.5%</td>
+              <td>重算 1,180 ms</td>
+              <td>2,680 ms</td>
+              <td>42.6 ms</td>
+              <td>64x H200</td>
+              <td>$1,065,088</td>
+            </tr>
+            <tr>
+              <td>Arch B: 前缀亲和 + 本地 HBM</td>
+              <td>42.0%</td>
+              <td>重算 1,180 ms</td>
+              <td>1,340 ms</td>
+              <td>28.4 ms</td>
+              <td>44x H200</td>
+              <td>$732,248</td>
+            </tr>
+            <tr>
+              <td>Arch C: 25GbE TCP / Redis 陷阱</td>
+              <td>80.0% (负优化)</td>
+              <td style="color:var(--red)">拉取 1,745.5 ms ❌</td>
+              <td>1,920 ms</td>
+              <td>34.2 ms</td>
+              <td>52x H200</td>
+              <td>$898,400</td>
+            </tr>
+            <tr style="background:rgba(16,185,129,0.14)">
+              <td><strong>Arch D: RDMA+GDS + CacheBlend</strong></td>
+              <td><strong>91.4%</strong></td>
+              <td style="color:var(--green)"><strong>暴露 12.1 ms ✅</strong></td>
+              <td><strong>215 ms</strong></td>
+              <td><strong>16.4 ms</strong></td>
+              <td><strong>20x H200</strong></td>
+              <td><strong>$358,480 (-66.3%)</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 3: Core Architect Q&A Accordion -->
+  <section class="section">
+    <h2 data-zh="3. 架构师灵魂拷问与生产落地红线 (Soul Q&amp;A)" data-en="3. Solution Architect Deep-Dive Q&amp;A &amp; Production Guardrails">3. 架构师灵魂拷问与生产落地红线 (Soul Q&amp;A)</h2>
+    <details open>
+      <summary>Q1：为什么不能用 25GbE TCP + Redis 共享多轮 KV Cache？（临界盈亏带宽公式 B_crit）</summary>
+      <p>单次 24,576 Token 的 Llama-3.3-70B FP8 KV Cache 体积达 <strong>3.84 GB（3,840 MiB）</strong>，而 TP=2 H200 全量重算 Prefill 仅需 <strong>1,180 ms</strong>。因此盈亏平衡带宽 <code>B_crit = 3.84 GB / 1.18 s = 3.25 GB/s</code>。传统 25GbE TCP + Redis 经由内核协议栈拷贝与反序列化后单流有效吞吐仅 <strong>2.2 GB/s &lt; 3.25 GB/s</strong>，拉取耗时高达 <strong>1,745.5 ms</strong>，比直接用 GPU 重算还慢 1.48 倍！必须采用 <strong>GPUDirect RDMA（89 GB/s，裸拉取 43.1 ms / 流水暴露 12.1 ms）</strong> 或 <strong>PCIe Gen5 NVMe GDS（28 GB/s，流水暴露 38.4 ms）</strong>。</p>
+    </details>
+    <details>
+      <summary>Q2：RAG 检索出的文档块顺序每次都变，CacheBlend 如何做到 84.6% 算力节省且不掉点？</summary>
+      <p>传统 Prefix Cache 要求从第 0 个 Token 严格连续匹配，一旦检索顺序从 <code>[Doc_A, Doc_B]</code> 变为 <code>[Doc_B, Doc_D, Doc_A]</code>，命中率即跌至 7.8%。<strong>CacheBlend</strong> 将高频知识库文档按 2,048 Token 独立预计算 KV 存入 L2/L3 池，在拼接时通过动态 RoPE 旋转修正位置偏移（2.0% 开销），并在第 1 层筛查出 <strong>Top-15% 高键值偏差 Token（HKVD）</strong> 在后续层做选择性跨块注意力重算（13.4% 开销），其余 85% Token 直接零拷贝复用，实现 <strong>84.6% RAG 算力节省</strong> 且 F1 精度偏差 &lt; 0.2%。</p>
+    </details>
+    <details>
+      <summary>Q3：K8s 生产集群落地 GPUDirect RDMA + GDS 必查的 5 条红线是什么？</summary>
+      <p>① BIOS 必须关闭 <strong>PCIe ACS</strong>，防止 P2P DMA 绕回 CPU Root Complex 导致带宽腰斩；② 宿主机加载 <code>nvidia-peermem</code> 与 <code>nvidia-fs</code> 并通过 <code>ib_read_bw --use_cuda</code> 与 <code>gdscheck -p</code> 验收；③ 严格绑定 GPU ↔ RoCE 网卡 ↔ Host HugePages ↔ 本地 NVMe 的 <strong>NUMA 亲和性</strong>；④ 开启 <strong>FP8 E4M3 KV 量化</strong> 将 B_crit 减半、容量翻倍；⑤ 配置 <strong>25 ms 慢存储熔断回退</strong>，网络抖动时立即回退本地 GPU Prefill 重算。</p>
+    </details>
+  </section>
+</div>
+
+<script>
+let isEn = false;
+function toggleLang() {
+  isEn = !isEn;
+  document.getElementById('langBtn').textContent = isEn ? '切换中文' : 'Switch to English';
+  document.querySelectorAll('[data-zh]').forEach(el => {
+    el.innerHTML = isEn ? el.getAttribute('data-en') : el.getAttribute('data-zh');
+  });
+}
+
+function runLab() {
+  const qps = parseFloat(document.getElementById('inQps').value);
+  const ctx = parseInt(document.getElementById('inCtx').value, 10);
+  const sess = parseInt(document.getElementById('inSess').value, 10);
+  const prec = parseInt(document.getElementById('inPrec').value, 10);
+  const bw = parseFloat(document.getElementById('inBw').value);
+  const cb = document.getElementById('inCb').value === '1';
+
+  document.getElementById('lblQps').textContent = qps + ' QPS';
+  document.getElementById('lblCtx').textContent = ctx.toLocaleString();
+  document.getElementById('lblSess').textContent = sess.toLocaleString();
+  document.getElementById('lblPrec').textContent = prec === 1 ? 'FP8 (160 KiB/tok)' : 'BF16 (320 KiB/tok)';
+  document.getElementById('lblBw').textContent = bw.toFixed(1) + ' GB/s';
+  document.getElementById('lblCb').textContent = cb ? 'CacheBlend 开启' : '仅严格前缀';
+
+  const sessionGb = ((ctx * 160 * prec) / 1024.0) / 1000.0;
+  const workTb = (sess * sessionGb) / 1000.0;
+  const scale = ctx / 24576.0;
+  const recMs = 940.0 * scale + 240.0 * scale * scale;
+  const bCrit = sessionGb / (recMs / 1000.0);
+  const rawPull = (sessionGb / bw) * 1000.0;
+  const overlap = bw >= 20.0 ? 0.72 : 0.095;
+  const expPull = rawPull * (1.0 - overlap);
+  const faster = bw > bCrit;
+
+  let l1 = 38.4, l2 = cb ? 41.2 : 20.1, l3 = cb ? 11.8 : 6.0;
+  if (!faster) { l1 = 42.0; l2 = 0.0; l3 = 0.0; }
+  const reuse = (l1 + l2 + l3) / 100.0;
+  const miss = Math.max(0, 100.0 - (l1 + l2 + l3));
+
+  const unreusedTok = ctx * (1.0 - reuse);
+  const prefillRep = Math.ceil((qps * unreusedTok) / (52000.0 * 0.78));
+  const turnS = (expPull + recMs * (1.0 - reuse)) / 1000.0 + 384 * 0.0164;
+  const decodeRep = Math.ceil((qps * turnS) / (152.0 * 0.78));
+  const gpus = Math.max(prefillRep, decodeRep, 2) * 2;
+  const baseGpus = Math.max(Math.ceil((qps * ctx * 0.855) / (38500.0 * 0.78)), decodeRep) * 2;
+  const tco = gpus * 16642 + 25640;
+  const baseTco = baseGpus * 16642;
+
+  document.getElementById('outKv').textContent = sessionGb.toFixed(2) + ' GB / ' + workTb.toFixed(2) + ' TB';
+  document.getElementById('outBcrit').textContent = '临界带宽 B_crit: ' + bCrit.toFixed(2) + ' GB/s';
+  document.getElementById('outPull').textContent = rawPull.toFixed(1) + ' ms / ' + expPull.toFixed(1) + ' ms';
+  document.getElementById('outPull').style.color = faster ? 'var(--green)' : 'var(--red)';
+  document.getElementById('outSpeedup').textContent = faster ? '较重算 (' + recMs.toFixed(0) + 'ms) 快 ' + (recMs / rawPull).toFixed(1) + 'x' : '❌ 慢于 GPU 重算 (' + recMs.toFixed(0) + 'ms)!';
+  document.getElementById('outReuse').textContent = (reuse * 100).toFixed(1) + '%';
+  const p99Ttft = Math.round(expPull + recMs * (1.0 - reuse) + 95);
+  document.getElementById('outTtft').textContent = 'P99 TTFT: ' + p99Ttft + ' ms';
+  document.getElementById('outGpus').textContent = gpus + 'x H200';
+  document.getElementById('outTco').textContent = '$' + tco.toLocaleString() + '/yr (省 $' + Math.max(0, baseTco - tco).toLocaleString() + ')';
+
+  document.getElementById('segL1').style.width = l1 + '%';
+  document.getElementById('segL2').style.width = l2 + '%';
+  document.getElementById('segL3').style.width = l3 + '%';
+  document.getElementById('segMiss').style.width = miss + '%';
+  document.getElementById('barSplitTxt').textContent = 'L1 ' + l1.toFixed(1) + '% | L2 ' + l2.toFixed(1) + '% | L3 ' + l3.toFixed(1) + '% | 重算 ' + miss.toFixed(1) + '%';
+}
+['inQps','inCtx','inSess','inPrec','inBw','inCb'].forEach(id => document.getElementById(id).addEventListener('input', runLab));
+runLab();
+</script>
+</body>
+</html>
