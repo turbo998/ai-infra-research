@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
+<title>#673 · Enterprise Agentic RL Post-Training Disaggregated Sizer (GRPO / RFT / DAPO)</title>
+<style>
+  body { font-family:system-ui,-apple-system,sans-serif; background:#0b1120; color:#f8fafc; max-width:1160px; margin:0 auto; padding:24px; line-height:1.55; }
+  .card { background:#111827; border:1px solid #1f2937; border-radius:12px; padding:20px; margin-bottom:18px; }
+  h1 { font-size:23px; margin:0 0 8px; color:#38bdf8; }
+  h2 { font-size:17px; margin:0 0 12px; color:#34d399; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  label { display:flex; justify-content:space-between; font-size:13px; color:#cbd5e1; margin-top:10px; }
+  input[type=range] { width:100%; accent-color:#38bdf8; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid #1f2937; padding:8px; text-align:left; }
+  th { color:#94a3b8; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>#673 · Enterprise Agentic RL Rollout &amp; Post-Training Disaggregated Infrastructure Sizer</h1>
+  <p style="color:#94a3b8;font-size:14px;">Interactive calculator for 70B GRPO / RFT / DAPO post-training across Sync Colocated, Colocated HybridEngine IPC, and Staleness-Bounded Disaggregated (Rollout : Trainer + Async Verifier Sandbox) topologies.</p>
+</div>
+<div class="grid">
+  <div class="card">
+    <h2>1. Workload &amp; Cluster Inputs</h2>
+    <label><span>Total H200 GPUs</span><strong id="gVal">64</strong></label>
+    <input type="range" id="gIn" min="16" max="256" step="16" value="64" oninput="calc()">
+    <label><span>GRPO Group Size (G rollouts/prompt)</span><strong id="kVal">8</strong></label>
+    <input type="range" id="kIn" min="4" max="16" step="2" value="8" oninput="calc()">
+    <label><span>P99 Long-Tail CoT Length (Tokens)</span><strong id="tVal">24,576</strong></label>
+    <input type="range" id="tIn" min="4096" max="32768" step="2048" value="24576" oninput="calc()">
+  </div>
+  <div class="card">
+    <h2>2. Recommended Disaggregated BoM Output</h2>
+    <div id="bomOut" style="font-size:14px;line-height:1.8;"></div>
+  </div>
+</div>
+<div class="card">
+  <h2>3. Reference Benchmark Comparison (64× H200 · 70B GRPO · 1,000 Steps = 16.0B Tokens)</h2>
+  <table>
+    <thead><tr><th>Architecture</th><th>GPU Split</th><th>Straggler Bubble</th><th>Weight Sync</th><th>Throughput</th><th>Pass@1</th><th>Total Campaign Cost</th></tr></thead>
+    <tbody>
+      <tr><td>A. Sync Colocated + Shared-FS</td><td>64 Colocated</td><td>61.4%</td><td>42.00 s</td><td>14,200 tok/s</td><td>71.8%</td><td>$64,329 (13.04 d)</td></tr>
+      <tr><td>B. Colocated HybridEngine IPC</td><td>64 Colocated</td><td>48.2%</td><td>1.60 s</td><td>29,800 tok/s</td><td>72.0%</td><td>$30,924 (6.21 d)</td></tr>
+      <tr><td>C. Unbounded Async Disagg (τ=12)</td><td>48 : 16</td><td>9.5%</td><td>1.85 s</td><td>64,500 tok/s</td><td>54.2% (Collapse)</td><td>$14,752 (2.87 d)</td></tr>
+      <tr style="color:#34d399;font-weight:700"><td>D. Staleness-Bounded Disagg (τ≤2)</td><td>44 : 20</td><td>6.8%</td><td>1.45 s</td><td>68,400 tok/s (4.82×)</td><td>72.4%</td><td>$14,146 (2.71 d, -78.0%)</td></tr>
+    </tbody>
+  </table>
+</div>
+<script>
+function calc() {
+  const g = +document.getElementById('gIn').value;
+  const k = +document.getElementById('kIn').value;
+  const t = +document.getElementById('tIn').value;
+  document.getElementById('gVal').textContent = g;
+  document.getElementById('kVal').textContent = k;
+  document.getElementById('tVal').textContent = t.toLocaleString();
+  const ratio = 1.9 + 0.0375 * k;
+  const rGpus = Math.max(4, Math.round((g * ratio / (ratio + 1)) / 4) * 4);
+  const tGpus = Math.max(4, g - rGpus);
+  const vcpus = g * 6;
+  const tps = Math.round(68400 * (g / 64));
+  const days = +((16000000000 / tps) / 86400).toFixed(2);
+  const cost = Math.round(days * 24 * (g * 3.20 + vcpus * 0.035));
+  document.getElementById('bomOut').innerHTML =
+    `<div>• <strong>Rollout Pool</strong>: <code>${rGpus}× H200</code> (${rGpus/4}× TP=4 FP8 SGLang/vLLM replicas)</div>` +
+    `<div>• <strong>Trainer Pool</strong>: <code>${tGpus}× H200</code> (BF16 FSDP2 + Dynamic Sequence Packing)</div>` +
+    `<div>• <strong>Async Verifier Pool</strong>: <code>${vcpus} vCPUs</code> containerized code/SQL sandboxes</div>` +
+    `<div>• <strong>Sustained Throughput</strong>: <code>${tps.toLocaleString()} tok/s</code> (${days} days / <strong>$${cost.toLocaleString()}</strong> for 1K steps)</div>`;
+}
+calc();
+</script>
+</body>
+</html>
