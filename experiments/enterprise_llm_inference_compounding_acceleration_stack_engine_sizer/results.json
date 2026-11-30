@@ -1,0 +1,190 @@
+{
+  "experiment_id": "enterprise_llm_inference_compounding_acceleration_stack_engine_sizer",
+  "issue_number": 680,
+  "milestone": true,
+  "workload_baseline": {
+    "qps": 300.0,
+    "input_tokens": 16384,
+    "output_tokens": 1024,
+    "sla_p99_ttft_ms": 500.0,
+    "sla_p99_tpot_ms": 18.0,
+    "sla_min_user_tps": 55.6
+  },
+  "tpm_ptu_conversion": {
+    "qps": 300.0,
+    "input_tokens": 16384,
+    "output_tokens": 1024,
+    "input_tps": 4915200.0,
+    "output_tps": 307200.0,
+    "input_tpm_millions": 294.91,
+    "output_tpm_millions": 18.43,
+    "total_unweighted_tpm_millions": 313.34,
+    "weighted_ptu_tpm_millions": 368.64,
+    "required_cloud_ptus": 980,
+    "annual_ptu_cost_usd": 2940000.0
+  },
+  "compounding_vs_interference": {
+    "isolated_layer_gains_x": {
+      "L1_fp8_quantization": 1.65,
+      "L2_pd_disaggregation": 1.48,
+      "L3_distributed_kv_pool_cacheblend": 2.15,
+      "L4_speculative_decoding_eagle3_mtp": 2.68,
+      "L5_asymmetric_tp_wide_ep_overlap": 1.62
+    },
+    "naive_linear_product_x": 22.79,
+    "overstacked_antipattern_gain_x": 1.67,
+    "golden_fleet_reduction_x": 3.64,
+    "golden_goodput_per_gpu_multiplier_x": 7.51,
+    "pairwise_interactions": [
+      {
+        "pair": "PD Disaggregation x Distributed RDMA KV Pool (LMCache/Mooncake)",
+        "coupling_eta": 1.34,
+        "mode": "Constructive Synergy",
+        "mechanism": "Shared 400G GPUDirect RDMA / NIXL zero-copy transport serves both L2 KV cache fetch (88.5% hit, 12.1 ms exposed) and P->D KV handoff, slashing Prefill nodes by 3.6x."
+      },
+      {
+        "pair": "PD Disaggregation x Asymmetric Parallelism (P:TP=4/EP=16 vs D:TP=2/EP=32)",
+        "coupling_eta": 1.28,
+        "mode": "Constructive Synergy",
+        "mechanism": "Decouples Prefill compute-bound MFU (64.8%) from Decode HBM-bandwidth-bound step time, eliminating chunked-prefill decode stalls (+14.2 ms jitter)."
+      },
+      {
+        "pair": "Native FP8 / NVFP4 TensorCore x Batch-Gated Native MTP (gamma=2)",
+        "coupling_eta": 1.19,
+        "mode": "Constructive Synergy",
+        "mechanism": "Doubles verification Roofline ridge point to 307.5 tok/pass on H200 so B*(gamma+1)=96 stays 100% bandwidth-bound with zero dequantization stall."
+      },
+      {
+        "pair": "Aggressive SpecDecode (gamma=5) x High-Batch / Wide-EP All-to-All",
+        "coupling_eta": 0.58,
+        "mode": "Destructive Interference",
+        "mechanism": "Multiplies verified tokens per step by 6x (B*6=288), colliding with the 307.5 tok/pass compute ridge and inflating DeepEP LL All-to-All payload 6x (8.2 us -> 29.4 us)."
+      },
+      {
+        "pair": "W4A16 INT4 Weight-Only Quant x High-Batch Decode / Long Prefill",
+        "coupling_eta": 0.81,
+        "mode": "Destructive Interference",
+        "mechanism": "On-the-fly INT4->FP16 register dequantization adds 21% TensorCore compute overhead once token batch M_v > 128, making INT4 slower than native FP8 at scale."
+      },
+      {
+        "pair": "Unmerged Multi-LoRA (S-LoRA) x Speculative Decoding / 256-Expert MoE",
+        "coupling_eta": 0.64,
+        "mode": "Destructive Interference",
+        "mechanism": "Applying heterogeneous LoRA ranks across 256 routed experts or 5 draft steps fragments BGMV/MBMM batching and adds +38% kernel launch overhead."
+      }
+    ]
+  },
+  "serving_engine_matrix": [
+    {
+      "engine": "vLLM v1 (Chunked Prefill + APC + Punica LoRA)",
+      "best_workload": "General Dense 8B-70B & Multi-LoRA (500+ adapters) with rapid HuggingFace Day-0 model onboarding",
+      "dense_70b_tps_per_gpu": 615.0,
+      "moe_671b_tps_per_gpu": 310.0,
+      "prefix_rag_reuse_pct": 74.0,
+      "pd_disaggregation_maturity": "Production via NIXL / LMCache connector",
+      "multi_lora_capacity": "500+ active adapters per node (S-LoRA/Punica unified paging)"
+    },
+    {
+      "engine": "SGLang (RadixAttention + DeepEP + Native MTP + Zero-Overhead Scheduler)",
+      "best_workload": "671B Sparse MoE (DeepSeek-V3/R1), Agentic Tree/Prefix Caching, and Structured JSON Output",
+      "dense_70b_tps_per_gpu": 690.0,
+      "moe_671b_tps_per_gpu": 585.0,
+      "prefix_rag_reuse_pct": 86.5,
+      "pd_disaggregation_maturity": "Native Mooncake / NIXL PD + Two-Batch DeepEP Overlap",
+      "multi_lora_capacity": "Up to 64 adapters (optimized for base/MoE high throughput)"
+    },
+    {
+      "engine": "TensorRT-LLM (C++ Executor + FP8/NVFP4 Custom Kernels)",
+      "best_workload": "Ultra-low P99 TPOT (< 8 ms) on dedicated Hopper/Blackwell GB200 NVL72 with static model graphs",
+      "dense_70b_tps_per_gpu": 735.0,
+      "moe_671b_tps_per_gpu": 560.0,
+      "prefix_rag_reuse_pct": 72.0,
+      "pd_disaggregation_maturity": "Native via NVIDIA Dynamo / Triton Disaggregated Serving",
+      "multi_lora_capacity": "Up to 128 pre-compiled LoRA engines"
+    },
+    {
+      "engine": "NVIDIA Dynamo + Mooncake Store + SGLang/vLLM Workers (Full-Stack Control Plane)",
+      "best_workload": "Cluster-scale (> 32 GPUs) PD Disaggregation + L1-L3 RDMA KV Pool + SLA-Aware Prefix Routing",
+      "dense_70b_tps_per_gpu": 748.0,
+      "moe_671b_tps_per_gpu": 640.0,
+      "prefix_rag_reuse_pct": 91.4,
+      "pd_disaggregation_maturity": "Flagship Reference: Smart KV Router + NIXL 400G RDMA + Auto-P:D Scaling",
+      "multi_lora_capacity": "Hybrid: routes LoRA pool to vLLM workers & MoE/Agent pool to SGLang workers"
+    }
+  ],
+  "architectures": {
+    "arch_a_cloud_managed_ptu_baseline": {
+      "name": "Arch A: Cloud Managed Provisioned Throughput (980 PTUs, 4x Output Weighting)",
+      "gpu_count": 0,
+      "ptu_count": 980,
+      "prefill_gpus": 0,
+      "decode_gpus": 0,
+      "kv_cache_hit_pct": 52.0,
+      "speculative_omega": 1.0,
+      "p99_ttft_ms": 640.0,
+      "p99_tpot_ms": 21.5,
+      "single_user_tps": 46.5,
+      "cluster_output_tps": 307200.0,
+      "sla_goodput_pct": 78.4,
+      "annual_tco_usd": 2940000.0,
+      "cost_per_1m_output_tokens_usd": 0.3035
+    },
+    "arch_b_naive_colocated_vllm_baseline": {
+      "name": "Arch B: Naive Co-Located Monolithic FP8 (TP=8, No KV Pool, No PD, No MTP)",
+      "gpu_count": 160,
+      "ptu_count": 0,
+      "prefill_gpus": 0,
+      "decode_gpus": 0,
+      "kv_cache_hit_pct": 24.5,
+      "speculative_omega": 1.0,
+      "p99_ttft_ms": 1840.0,
+      "p99_tpot_ms": 24.8,
+      "single_user_tps": 40.3,
+      "cluster_output_tps": 307200.0,
+      "sla_goodput_pct": 48.2,
+      "annual_tco_usd": 2663040.0,
+      "cost_per_1m_output_tokens_usd": 0.2749
+    },
+    "arch_c_overstacked_interference_antipattern": {
+      "name": "Arch C: Over-Stacked Anti-Pattern (Co-located + Static gamma=5 Draft + W4A16 INT4 + Blocking EP)",
+      "gpu_count": 96,
+      "ptu_count": 0,
+      "prefill_gpus": 0,
+      "decode_gpus": 0,
+      "kv_cache_hit_pct": 62.0,
+      "speculative_omega": 1.54,
+      "p99_ttft_ms": 790.0,
+      "p99_tpot_ms": 27.6,
+      "single_user_tps": 36.2,
+      "cluster_output_tps": 307200.0,
+      "sla_goodput_pct": 61.5,
+      "annual_tco_usd": 1597824.0,
+      "cost_per_1m_output_tokens_usd": 0.1649
+    },
+    "arch_d_golden_roofline_compounding_stack": {
+      "name": "Arch D: Golden 5-Layer Compounding Stack (Dynamo/Mooncake PD + L2 RDMA KV Pool [88.5%] + Asym P:TP=4/D:TP=2 + Batch-Gated MTP gamma=2 + Native FP8)",
+      "gpu_count": 44,
+      "ptu_count": 0,
+      "prefill_gpus": 12,
+      "decode_gpus": 32,
+      "kv_cache_hit_pct": 88.5,
+      "speculative_omega": 2.24,
+      "p99_ttft_ms": 285.0,
+      "p99_tpot_ms": 13.8,
+      "single_user_tps": 72.5,
+      "cluster_output_tps": 307200.0,
+      "sla_goodput_pct": 99.6,
+      "annual_tco_usd": 732336.0,
+      "cost_per_1m_output_tokens_usd": 0.0756
+    }
+  },
+  "key_findings": {
+    "gpu_saved_vs_arch_b": 116,
+    "gpu_reduction_pct_vs_arch_b": 72.5,
+    "annual_savings_vs_arch_b_usd": 1930704.0,
+    "annual_savings_vs_cloud_ptu_usd": 2207664.0,
+    "cost_reduction_pct_vs_cloud_ptu": 75.09,
+    "ttft_speedup_vs_arch_b_x": 6.46,
+    "tpot_speedup_vs_arch_b_x": 1.8
+  }
+}
