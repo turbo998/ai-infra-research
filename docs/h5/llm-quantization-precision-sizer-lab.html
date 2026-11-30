@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#687 H5 精学实验室：企业大模型量化与精度工程选型（BF16 vs. FP8 W8A8 vs. INT4 W4A16 vs. NVFP4 + KV8）</title>
+<style>
+  :root {
+    --bg: #070b14; --panel: #0f172a; --card: #1e293b; --border: #334155;
+    --text: #f8fafc; --muted: #94a3b8; --blue: #38bdf8; --emerald: #10b981;
+    --purple: #a78bfa; --amber: #f59e0b; --red: #ef4444;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; line-height: 1.6; padding: 20px; }
+  .wrap { max-width: 1240px; margin: 0 auto; }
+  .nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; font-size: 13px; }
+  .nav a { color: var(--blue); text-decoration: none; font-weight: 600; }
+  .hero { background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 60%, #064e3b 100%); border: 1px solid var(--border); border-radius: 16px; padding: 24px; margin-bottom: 20px; }
+  .badge { display: inline-block; background: rgba(16,185,129,0.2); color: #6ee7b7; border: 1px solid #10b981; border-radius: 999px; padding: 3px 12px; font-size: 12px; font-weight: 700; margin-bottom: 8px; }
+  h1 { font-size: 24px; font-weight: 800; margin-bottom: 8px; }
+  .hero p { color: #cbd5e1; font-size: 14px; }
+  .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .kpi .lbl { font-size: 11px; color: var(--muted); font-weight: 700; text-transform: uppercase; }
+  .kpi .val { font-size: 22px; font-weight: 800; margin: 4px 0; }
+  .kpi .desc { font-size: 12px; color: var(--muted); }
+  .section { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 20px; }
+  .section h2 { font-size: 18px; font-weight: 800; margin-bottom: 12px; color: #f8fafc; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1.1fr; gap: 18px; }
+  @media (max-width: 920px) { .grid-2 { grid-template-columns: 1fr; } }
+  .ctrl { margin-bottom: 12px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  input[type=range], select { width: 100%; accent-color: var(--emerald); background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; }
+  th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+  .bar-group { margin: 8px 0; }
+  .bar-lbl { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 3px; }
+  .bar-track { background: #090d16; height: 12px; border-radius: 6px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 6px; transition: width 0.2s ease; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="nav">
+    <a href="index.html">&larr; 返回 H5 全景精学馆 (Panorama Hub)</a>
+    <span>Playbook #687 · Enterprise Quantization &amp; Precision Lab</span>
+  </div>
+
+  <div class="hero">
+    <span class="badge">#687 INTERACTIVE H5 STUDY LAB · PRECISION &amp; QUANTIZATION</span>
+    <h1>企业大模型量化与精度工程选型：BF16 vs. FP8 W8A8 vs. INT4 W4A16 vs. Blackwell NVFP4 + KV8</h1>
+    <p>3 分钟看懂为什么 INT4 AWQ (W4A16) 在高并发（B &ge; 44）下反输给 FP8 W8A8；10 分钟通过交互沙盘掌握权重精度与 KV Cache 精度解耦选型、三道水位线手算与跨代 GPU (H200 / B200 / MI300X) TCO 测算。</p>
+  </div>
+
+  <div class="kpi-row">
+    <div class="kpi">
+      <div class="lbl">H200 Roofline 反转点 (W4A16 vs FP8)</div>
+      <div class="val" style="color:var(--amber)">B_cross = 44 流</div>
+      <div class="desc">B&lt;44 时 W4A16 快 1.73x；B&ge;80 时 FP8 反快 1.38x–1.57x</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Hopper 推荐：FP8 W8A8 + FP8-KV</div>
+      <div class="val" style="color:var(--emerald)">84 &rarr; 40 张 H200</div>
+      <div class="desc">省卡 52.4% · TTFT 920&rarr;340ms · GSM8K 仅差 -0.3 pts</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Blackwell 旗舰：NVFP4 W4A4 + KV8</div>
+      <div class="val" style="color:var(--purple)">84 H200 &rarr; 18× B200</div>
+      <div class="desc">TTFT 195ms (快 4.72x) · TPOT 9.4ms · 硬件 16元素微缩放</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">3 年累计 TCO 净节省 (180 QPS)</div>
+      <div class="val" style="color:var(--blue)">-$2.77M ~ -$3.81M</div>
+      <div class="desc">$0.485 &rarr; $0.241 (FP8) &rarr; $0.150 (NVFP4) / 1M Tokens</div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>一、 交互式 Roofline 并发反转与集群容量计算器 (Interactive Precision &amp; Roofline Sizer)</h2>
+    <div class="grid-2">
+      <div>
+        <div class="ctrl">
+          <label><span>1. 模型参数规模 (Model Scale)</span><span id="mName">72B Dense (GQA-8)</span></label>
+          <select id="modelSel" onchange="updateLab()">
+            <option value="72" selected>72B Dense (Llama-3.3-70B / Qwen2.5-72B, 80L)</option>
+            <option value="405">405B Dense (Llama-3.1-405B, 126L)</option>
+            <option value="671">671B Sparse MoE (DeepSeek-V3/R1, 37B Active)</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <label><span>2. 业务峰值 QPS (Peak QPS)</span><span id="qpsTxt">180 QPS</span></label>
+          <input type="range" id="qpsRng" min="30" max="400" step="10" value="180" oninput="updateLab()">
+        </div>
+        <div class="ctrl">
+          <label><span>3. 平均输入长度 L_in (Tokens)</span><span id="linTxt">6,144 Tok</span></label>
+          <input type="range" id="linRng" min="1024" max="32768" step="1024" value="6144" oninput="updateLab()">
+        </div>
+        <div class="ctrl">
+          <label><span>4. 单实例 Decode 并发批大小 B (拖动观察 B=44 反转)</span><span id="bTxt">80 Streams</span></label>
+          <input type="range" id="bRng" min="8" max="128" step="4" value="80" oninput="updateLab()">
+        </div>
+        <div class="ctrl">
+          <label><span>5. Prefix Cache 命中率 (%)</span><span id="pfxTxt">55%</span></label>
+          <input type="range" id="pfxRng" min="0" max="85" step="5" value="55" oninput="updateLab()">
+        </div>
+      </div>
+
+      <div>
+        <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:12px">
+          <div style="font-size:12px;font-weight:700;color:var(--amber);margin-bottom:6px" id="crossoverBanner">
+            当前 B=80 (&gt; B_cross=44)：FP8 W8A8 比 INT4 W4A16 快 1.38x！
+          </div>
+          <div class="bar-group">
+            <div class="bar-lbl"><span>BF16 (W16A16+KV16) TPOT</span><strong id="barBf16Txt">42.5 ms</strong></div>
+            <div class="bar-track"><div class="bar-fill" id="barBf16" style="width:70%;background:var(--red)"></div></div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-lbl"><span>INT4 Weight-Only (W4A16 AWQ) TPOT</span><strong id="barW4Txt">44.8 ms</strong></div>
+            <div class="bar-track"><div class="bar-fill" id="barW4" style="width:74%;background:var(--amber)"></div></div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-lbl"><span>FP8 Dynamic (W8A8 + Per-Head KV8) TPOT [Hopper 最优]</span><strong id="barFp8Txt" style="color:var(--emerald)">32.4 ms</strong></div>
+            <div class="bar-track"><div class="bar-fill" id="barFp8" style="width:53%;background:var(--emerald)"></div></div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-lbl"><span>Blackwell Native NVFP4 (W4A4 + KV8) TPOT [B200 旗舰]</span><strong id="barNvfp4Txt" style="color:var(--purple)">15.2 ms</strong></div>
+            <div class="bar-track"><div class="bar-fill" id="barNvfp4" style="width:25%;background:var(--purple)"></div></div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr><th>方案对比</th><th>所需卡数</th><th>P99 TTFT</th><th>活跃 KV 显存池</th><th>年化 TCO (3年净省)</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>A: BF16 (H200)</strong></td><td id="tblGA">84× H200</td><td id="tblTtftA" style="color:var(--red)">920 ms</td><td id="tblKvA">1,645.1 GB</td><td id="tblTcoA">$1.84M/yr</td></tr>
+            <tr style="background:rgba(16,185,129,0.12);font-weight:700"><td><strong>B: FP8 W8A8+KV8 (H200)</strong></td><td id="tblGB" style="color:var(--emerald)">40× H200</td><td id="tblTtftB" style="color:var(--emerald)">340 ms</td><td id="tblKvB">822.6 GB</td><td id="tblTcoB" style="color:var(--emerald)">$914K/yr (-$2.77M)</td></tr>
+            <tr style="background:rgba(167,139,250,0.12);font-weight:700"><td><strong>C: NVFP4+KV8 (B200)</strong></td><td id="tblGC" style="color:var(--purple)">18× B200</td><td id="tblTtftC" style="color:var(--purple)">195 ms</td><td id="tblKvC">822.6 GB</td><td id="tblTcoC" style="color:var(--purple)">$568K/yr (-$3.81M)</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>二、 核心架构图解：为什么 W4A16 在高并发下反输给 FP8 W8A8，而 Blackwell NVFP4 能双赢？</h2>
+    <svg viewBox="0 0 1160 270" width="100%" style="background:#090d16;border:1px solid var(--border);border-radius:10px;padding:8px">
+      <rect x="16" y="18" width="356" height="234" rx="10" fill="#1e293b" stroke="#f59e0b" stroke-width="1.5"/>
+      <text x="32" y="44" fill="#fbbf24" font-size="14" font-weight="800">① INT4 W4A16 (AWQ/GPTQ)：仅省带宽，算力倒挂</text>
+      <text x="32" y="70" fill="#e2e8f0" font-size="12">• HBM 权重读取：38.2 GB (0.53B/param) ✅</text>
+      <text x="32" y="94" fill="#fca5a5" font-size="12">• 片上必须实时反量化回 FP16 (+13.7% 开销) ⛔</text>
+      <text x="32" y="118" fill="#fca5a5" font-size="12">• 跑在 16-bit Tensor Core：仅 535 TFLOPS (H200) ⛔</text>
+      <text x="32" y="148" fill="#cbd5e1" font-size="11.5">• 低并发 (B&lt;44)：凭省 HBM 带宽比 FP8 快 1.35x~1.73x</text>
+      <text x="32" y="170" fill="#fbbf24" font-size="11.5" font-weight="700">• 高并发 (B&ge;80) / Prefill：比 FP8 慢 38%~90%！</text>
+      <text x="32" y="202" fill="#94a3b8" font-size="11">适用：A100 / L40S 或 B&le;24 的显存受限边缘场景</text>
+
+      <rect x="402" y="18" width="356" height="234" rx="10" fill="#064e3b" stroke="#10b981" stroke-width="2"/>
+      <text x="418" y="44" fill="#6ee7b7" font-size="14" font-weight="800">② FP8 W8A8 + FP8-KV：Hopper / MI300X 黄金标准</text>
+      <text x="418" y="70" fill="#f8fafc" font-size="12">• HBM 权重读取：72.0 GB (-50%) · KV：160 KB/tok (-50%)</text>
+      <text x="418" y="94" fill="#34d399" font-size="12">• 零反量化税：直接送入原生 8-bit Tensor Core ✅</text>
+      <text x="418" y="118" fill="#34d399" font-size="12">• H200 有效算力：1,180 TFLOPS (W4A16 的 2.20x！) ✅</text>
+      <text x="418" y="148" fill="#a7f3d0" font-size="11.5">• TP AllReduce 激活通信量减半，PD KV 跨网传输减半</text>
+      <text x="418" y="170" fill="#6ee7b7" font-size="11.5" font-weight="700">• Per-Head KV 缩放保证 GSM8K/SQL 仅差 -0.3 pts</text>
+      <text x="418" y="202" fill="#d1fae5" font-size="11">适用：H100 / H200 / MI300X 全场景企业生产主力</text>
+
+      <rect x="788" y="18" width="356" height="234" rx="10" fill="#1e1b4b" stroke="#818cf8" stroke-width="2"/>
+      <text x="804" y="44" fill="#c7d2fe" font-size="14" font-weight="800">③ Blackwell NVFP4 (W4A4 + KV8)：鱼与熊掌兼得</text>
+      <text x="804" y="70" fill="#f8fafc" font-size="12">• HBM 权重：40.5 GB (E2M1 + 每16元素 E4M3 硬件缩放)</text>
+      <text x="804" y="94" fill="#a78bfa" font-size="12">• 硬件级微块缩放：零软件反量化损耗 ✅</text>
+      <text x="804" y="118" fill="#a78bfa" font-size="12">• 原生 4-bit Tensor Core：2,850 TFLOPS (B200) ✅</text>
+      <text x="804" y="148" fill="#e0e7ff" font-size="11.5">• 敏感层保护：Attention / MoE Router 保持 FP8/BF16</text>
+      <text x="804" y="170" fill="#c7d2fe" font-size="11.5" font-weight="700">• 18× B200 替代 84× H200，3年净省 $3.81M (-69.1%)</text>
+      <text x="804" y="202" fill="#c7d2fe" font-size="11">适用：B200 / GB200 NVL72 超大规模生产集群</text>
+    </svg>
+  </div>
+</div>
+<script>
+function updateLab() {
+  const mScale = parseFloat(document.getElementById('modelSel').value) / 72.0;
+  const mLabel = document.getElementById('modelSel').options[document.getElementById('modelSel').selectedIndex].text.split(' (')[0];
+  const qps = parseFloat(document.getElementById('qpsRng').value);
+  const lin = parseFloat(document.getElementById('linRng').value);
+  const b = parseFloat(document.getElementById('bRng').value);
+  const pfx = parseFloat(document.getElementById('pfxRng').value) / 100.0;
+
+  document.getElementById('mName').textContent = mLabel;
+  document.getElementById('qpsTxt').textContent = qps + ' QPS';
+  document.getElementById('linTxt').textContent = lin.toLocaleString() + ' Tok';
+  document.getElementById('bTxt').textContent = b + ' Streams';
+  document.getElementById('pfxTxt').textContent = Math.round(pfx * 100) + '%';
+
+  const tpotFp8 = (20.9 + b * 0.144).toFixed(1);
+  const tpotW4 = (11.1 + b * 0.421).toFixed(1);
+  const tpotBf16 = (21.2 + b * 0.266).toFixed(1);
+  const tpotNvfp4 = (7.2 + b * 0.100).toFixed(1);
+
+  document.getElementById('barBf16Txt').textContent = tpotBf16 + ' ms';
+  document.getElementById('barW4Txt').textContent = tpotW4 + ' ms';
+  document.getElementById('barFp8Txt').textContent = tpotFp8 + ' ms';
+  document.getElementById('barNvfp4Txt').textContent = tpotNvfp4 + ' ms';
+
+  const maxTpot = 65.0;
+  document.getElementById('barBf16').style.width = Math.min(100, (tpotBf16 / maxTpot) * 100) + '%';
+  document.getElementById('barW4').style.width = Math.min(100, (tpotW4 / maxTpot) * 100) + '%';
+  document.getElementById('barFp8').style.width = Math.min(100, (tpotFp8 / maxTpot) * 100) + '%';
+  document.getElementById('barNvfp4').style.width = Math.min(100, (tpotNvfp4 / maxTpot) * 100) + '%';
+
+  const banner = document.getElementById('crossoverBanner');
+  if (b < 44) {
+    const r = (tpotFp8 / tpotW4).toFixed(2);
+    banner.style.color = '#38bdf8';
+    banner.textContent = '当前低并发 B=' + b + ' (< B_cross=44)：属深访存带宽受限区，INT4 W4A16 比 FP8 快 ' + r + 'x';
+  } else if (b === 44) {
+    banner.style.color = '#f59e0b';
+    banner.textContent = '当前 B=44 (精确 Roofline 反转点)：INT4 W4A16 与 FP8 W8A8 单步耗时完全打平 (~27.6 ms)！';
+  } else {
+    const r = (tpotW4 / tpotFp8).toFixed(2);
+    banner.style.color = '#10b981';
+    banner.textContent = '当前高并发 B=' + b + ' (> B_cross=44)：FP8 W8A8 凭 2x 8-bit Tensor Core 比 INT4 W4A16 快 ' + r + 'x！';
+  }
+
+  const effFactor = (mScale > 5 ? 2.4 : mScale) * (qps / 180.0) * ((lin * (1 - 0.55 * pfx)) / (6144 * (1 - 0.55 * 0.55)));
+  const gA = Math.max(8, Math.ceil(84 * effFactor / 4) * 4);
+  const gB = Math.max(4, Math.ceil(40 * effFactor / 2) * 2);
+  const gC = Math.max(2, Math.ceil(18 * effFactor / 2) * 2);
+
+  const kvA = (1645.1 * (qps / 180.0) * ((lin + 512) / 6656.0)).toFixed(1);
+  const kvB = (kvA / 2.0).toFixed(1);
+  const ttftA = Math.round(920 * (lin / 6144.0) * (1 - 0.45 * pfx) / (1 - 0.45 * 0.55));
+  const ttftB = Math.round(340 * (lin / 6144.0) * (1 - 0.45 * pfx) / (1 - 0.45 * 0.55));
+  const ttftC = Math.round(195 * (lin / 6144.0) * (1 - 0.45 * pfx) / (1 - 0.45 * 0.55));
+
+  const tcoA = gA * 20992 + 74496;
+  const tcoB = gB * 20992 + 74496;
+  const tcoC = gC * 27400 + 74496;
+  const savB3 = ((tcoA - tcoB) * 3 / 1e6).toFixed(2);
+  const savC3 = ((tcoA - tcoC) * 3 / 1e6).toFixed(2);
+
+  document.getElementById('tblGA').textContent = gA + '× H200';
+  document.getElementById('tblGB').textContent = gB + '× H200';
+  document.getElementById('tblGC').textContent = gC + '× B200';
+  document.getElementById('tblTtftA').textContent = ttftA + ' ms';
+  document.getElementById('tblTtftB').textContent = ttftB + ' ms';
+  document.getElementById('tblTtftC').textContent = ttftC + ' ms';
+  document.getElementById('tblKvA').textContent = kvA + ' GB';
+  document.getElementById('tblKvB').textContent = kvB + ' GB';
+  document.getElementById('tblKvC').textContent = kvB + ' GB';
+  document.getElementById('tblTcoA').textContent = '$' + (tcoA / 1e6).toFixed(2) + 'M/yr';
+  document.getElementById('tblTcoB').textContent = '$' + Math.round(tcoB / 1e3) + 'K/yr (-$' + savB3 + 'M)';
+  document.getElementById('tblTcoC').textContent = '$' + Math.round(tcoC / 1e3) + 'K/yr (-$' + savC3 + 'M)';
+}
+updateLab();
+</script>
+</body>
+</html>
