@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>#678 Enterprise Speculative Decoding (EAGLE-3 / Native MTP) Roofline &amp; PD Capacity Sizer</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --blue: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    .wrap { max-width: 1260px; margin: 0 auto; padding: 28px 20px 60px; }
+    .topbar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px; margin-bottom: 20px;
+    }
+    .badge { background: linear-gradient(90deg,#2563eb,#06b6d4); color: #fff; font-weight: 700; font-size: 12px; padding: 4px 10px; border-radius: 6px; }
+    .links a {
+      color: var(--blue); text-decoration: none; font-size: 13px; margin-left: 12px; font-weight: 600;
+    }
+    h1 { font-size: 24px; margin: 0 0 8px; }
+    .sub { color: var(--muted); font-size: 14px; margin-bottom: 22px; }
+    .grid { display: grid; grid-template-columns: 380px 1fr; gap: 20px; }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 20px;
+    }
+    .panel h2 { font-size: 16px; margin: 0 0 14px; color: var(--blue); }
+    .ctrl { margin-bottom: 14px; }
+    .ctrl label { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+    .ctrl input[type=range], .ctrl select {
+      width: 100%; accent-color: #38bdf8; background: var(--card); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px; padding: 6px;
+    }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+    @media (max-width: 820px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+    .kpi {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px;
+    }
+    .kpi .lbl { font-size: 12px; color: var(--muted); }
+    .kpi .val { font-size: 22px; font-weight: 800; margin-top: 4px; }
+    .kpi .note { font-size: 11px; color: var(--muted); margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 10px 8px; text-align: left; }
+    th { color: var(--muted); font-size: 12px; text-transform: uppercase; }
+    tr.best { background: rgba(16, 185, 129, 0.14); }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .ok { background: rgba(16,185,129,0.2); color: #34d399; }
+    .warn { background: rgba(245,158,11,0.2); color: #fbbf24; }
+    .bad { background: rgba(239,68,68,0.2); color: #f87171; }
+    .bar-row { margin: 10px 0; }
+    .bar-label { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+    .bar-track { height: 12px; background: #0f172a; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); }
+    .bar-fill { height: 100%; border-radius: 6px; transition: width 0.2s; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div><span class="badge">SIZER #678</span> <strong>Enterprise Speculative Decoding (EAGLE-3 / Native MTP) Roofline &amp; PD Capacity Sizer</strong></div>
+      <div class="links">
+        <a href="../h5/speculative-decoding-eagle3-mtp-roofline-sizer-lab.html">📱 Interactive H5 Study Lab</a>
+        <a href="./enterprise-speculative-decoding-eagle3-mtp-roofline-sizer-cards.html">🃏 7-Card Deck</a>
+        <a href="../components/enterprise-speculative-decoding-eagle3-mtp-roofline-sizer-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-speculative-decoding-eagle3-mtp-roofline-sizer-faq.en.md">📖 EN FAQ</a>
+      </div>
+    </div>
+
+    <h1>Enterprise Speculative Decoding (`EAGLE-3 / Native MTP`) Roofline Crossover &amp; Fleet Sizer</h1>
+    <div class="sub">
+      First-principles HBM bandwidth vs. Tensor Core compute Roofline model for <code>Llama-3.3-70B-Instruct-FP8</code> (`70.6 GB` weights, `160 KiB/tok` KV) on `NVIDIA H200 SXM` (`3.74 TB/s` effective HBM BW, `I_ridge = 307.5 tokens`).
+    </div>
+
+    <div class="grid">
+      <div class="panel">
+        <h2>🎛️ Workload &amp; Speculative Parameters</h2>
+
+        <div class="ctrl">
+          <label><span>Peak Cluster QPS</span><span id="v_qps">160 QPS</span></label>
+          <input type="range" id="qps" min="40" max="400" step="10" value="160"/>
+        </div>
+
+        <div class="ctrl">
+          <label><span>Decode Batch Size per Replica (B)</span><span id="v_batch">16 seqs</span></label>
+          <input type="range" id="batch" min="1" max="64" step="1" value="16"/>
+        </div>
+
+        <div class="ctrl">
+          <label><span>Speculative Lookahead Depth (&gamma;)</span><span id="v_gamma">4 tokens</span></label>
+          <input type="range" id="gamma" min="1" max="8" step="1" value="4"/>
+        </div>
+
+        <div class="ctrl">
+          <label><span>Mean Token Acceptance Rate (&alpha;)</span><span id="v_alpha">0.81</span></label>
+          <input type="range" id="alpha" min="0.40" max="0.95" step="0.01" value="0.81"/>
+        </div>
+
+        <div class="ctrl">
+          <label><span>Draft Mechanism</span></label>
+          <select id="draft_type">
+            <option value="eagle3" selected>1-Layer EAGLE-3 / Native MTP Head (0.52 ms/step, 0.55 GB/GPU)</option>
+            <option value="draft8b">Standalone 8B-FP8 Draft Model (2.14 ms/step, 4.0 GB/GPU)</option>
+            <option value="ngram">Prompt Lookup / N-Gram Suffix Match (0.15 ms/step, 0.0 GB)</option>
+          </select>
+        </div>
+
+        <div class="ctrl">
+          <label><span>Dynamic Batch-Aware &gamma;(B) Controller</span></label>
+          <select id="adaptive">
+            <option value="on" selected>Enabled (Auto step-down at B &gt; 16 / 32 / 36)</option>
+            <option value="off">Disabled (Static &gamma; regardless of Batch Size B)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>📊 Live Roofline &amp; Fleet Sizing Telemetry</h2>
+        <div class="kpis">
+          <div class="kpi">
+            <div class="lbl">Expected Accepted (&Omega;)</div>
+            <div class="val" id="k_omega" style="color:var(--blue)">3.43 tok</div>
+            <div class="note" id="k_omega_note">&Omega;(&alpha;=0.81, &gamma;=4) per verify pass</div>
+          </div>
+          <div class="kpi">
+            <div class="lbl">Speculative P99 TPOT</div>
+            <div class="val" id="k_tpot" style="color:var(--green)">6.8 ms</div>
+            <div class="note" id="k_tpot_note">147.1 tok/s/user (SLA &lt;= 10.0 ms)</div>
+          </div>
+          <div class="kpi">
+            <div class="lbl">Verify Tokens vs. Ridge</div>
+            <div class="val" id="k_verify">80 / 308</div>
+            <div class="note" id="k_regime">Memory-Bound Sweet Spot</div>
+          </div>
+          <div class="kpi">
+            <div class="lbl">Total H200 Fleet (PD TP=2)</div>
+            <div class="val" id="k_gpus" style="color:var(--green)">36 GPUs</div>
+            <div class="note" id="k_tco">$599,112/yr (-71.9% vs TP=8)</div>
+          </div>
+        </div>
+
+        <div class="bar-row">
+          <div class="bar-label"><span>Standard Autoregressive TP=2 P99 TPOT (Baseline)</span><span id="b_std_txt">18.2 ms (54.9 tok/s)</span></div>
+          <div class="bar-track"><div class="bar-fill" id="b_std" style="width:72%;background:#64748b"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label"><span>Configured Speculative Decoding P99 TPOT</span><span id="b_spec_txt">6.8 ms (147.1 tok/s)</span></div>
+          <div class="bar-track"><div class="bar-fill" id="b_spec" style="width:27%;background:#10b981"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label"><span>Roofline Verification Saturation (N_verify / 307.5 Ridge Tokens)</span><span id="b_roof_txt">26.0%</span></div>
+          <div class="bar-track"><div class="bar-fill" id="b_roof" style="width:26%;background:#38bdf8"></div></div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Architecture</th>
+              <th>Draft Mechanism</th>
+              <th>&Omega; (tok/step)</th>
+              <th>P99 TPOT</th>
+              <th>Wasted FLOPs</th>
+              <th>H200 Fleet &amp; Annual TCO</th>
+              <th>SLA Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Arch A: Std Autoregressive TP=8</strong></td>
+              <td>None (8-Way Sharding)</td>
+              <td>1.00</td>
+              <td>9.4 ms (106.4 tok/s)</td>
+              <td>0.0% (6.4% MFU)</td>
+              <td>128 GPUs ($2,130,176/yr)</td>
+              <td><span class="pill warn">Over-Provisioned</span></td>
+            </tr>
+            <tr>
+              <td><strong>Arch B: Standalone 8B + TP=2</strong></td>
+              <td>Static &gamma;=5 (10.7 ms draft)</td>
+              <td>2.91</td>
+              <td>15.8 ms (63.3 tok/s)</td>
+              <td>51.2%</td>
+              <td>64 GPUs ($1,065,088/yr)</td>
+              <td><span class="pill bad">SLA Miss (&gt;10ms)</span></td>
+            </tr>
+            <tr>
+              <td><strong>Arch C: Prompt Lookup + TP=2</strong></td>
+              <td>Suffix N-Gram &gamma;=4 (0.6 ms)</td>
+              <td>2.07</td>
+              <td>10.8 ms (92.6 tok/s)</td>
+              <td>58.4%</td>
+              <td>48 GPUs ($798,816/yr)</td>
+              <td><span class="pill warn">Borderline Miss</span></td>
+            </tr>
+            <tr class="best">
+              <td><strong>Arch D: PD TP=2 + EAGLE-3/MTP</strong></td>
+              <td>1-Layer 1.1B + Dynamic &gamma;(B)</td>
+              <td><strong>3.43</strong></td>
+              <td><strong>6.8 ms (147.1 tok/s)</strong></td>
+              <td><strong>24.6%</strong></td>
+              <td><strong>36 GPUs ($599,112/yr)</strong></td>
+              <td><span class="pill ok">99.6% Goodput</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const qps = parseFloat(document.getElementById('qps').value);
+      const batch = parseInt(document.getElementById('batch').value, 10);
+      const reqGamma = parseInt(document.getElementById('gamma').value, 10);
+      const alpha = parseFloat(document.getElementById('alpha').value);
+      const draftType = document.getElementById('draft_type').value;
+      const adaptive = document.getElementById('adaptive').value === 'on';
+
+      document.getElementById('v_qps').textContent = qps + ' QPS';
+      document.getElementById('v_batch').textContent = batch + ' seqs';
+
+      let effGamma = reqGamma;
+      if (adaptive) {
+        if (batch > 36) effGamma = 0;
+        else if (batch > 32) effGamma = Math.min(reqGamma, 1);
+        else if (batch > 16) effGamma = Math.min(reqGamma, 2);
+      }
+      document.getElementById('v_gamma').textContent = effGamma + ' tokens' + (adaptive && effGamma !== reqGamma ? ' (throttled from ' + reqGamma + ')' : '');
+      document.getElementById('v_alpha').textContent = alpha.toFixed(2);
+
+      const omega = effGamma === 0 ? 1.0 : (1.0 - Math.pow(alpha, effGamma + 1)) / (1.0 - alpha);
+      const draftPerStepMs = draftType === 'eagle3' ? 0.52 : (draftType === 'draft8b' ? 2.14 : 0.15);
+      const draftTotalMs = effGamma * draftPerStepMs;
+
+      const stdStepMs = 15.0 + 0.10 * batch + (batch > 32 ? (batch - 32) * 0.06 : 0);
+      const verifyTokens = batch * (effGamma + 1);
+      const computePenaltyMs = verifyTokens > 80 ? (verifyTokens - 80) * 0.042 : (verifyTokens - batch) * 0.008;
+      const verifyStepMs = stdStepMs + Math.max(0, computePenaltyMs);
+
+      const meanTpotMs = (verifyStepMs + draftTotalMs) / omega;
+      const p99TpotMs = meanTpotMs * 1.235;
+      const tokPerSecUser = 1000.0 / p99TpotMs;
+
+      const scale = qps / 160.0;
+      const prefillGpus = Math.max(2, Math.ceil(4 * scale) * 2);
+      const decodeReplicas = Math.max(2, Math.ceil(14 * scale * (16 / Math.max(4, Math.min(24, batch)))));
+      const totalGpus = prefillGpus + decodeReplicas * 2;
+      const annualTco = totalGpus * 16642;
+
+      document.getElementById('k_omega').textContent = omega.toFixed(2) + ' tok';
+      document.getElementById('k_omega_note').textContent = 'Active gamma=' + effGamma + ' | Draft=' + draftTotalMs.toFixed(2) + ' ms';
+      document.getElementById('k_tpot').textContent = p99TpotMs.toFixed(1) + ' ms';
+      document.getElementById('k_tpot').style.color = p99TpotMs <= 10.0 ? '#10b981' : (p99TpotMs <= 14.0 ? '#f59e0b' : '#ef4444');
+      document.getElementById('k_tpot_note').textContent = tokPerSecUser.toFixed(1) + ' tok/s/user (P50=' + meanTpotMs.toFixed(1) + ' ms)';
+
+      document.getElementById('k_verify').textContent = verifyTokens + ' / 308';
+      const roofPct = Math.min(100, (verifyTokens / 307.5) * 100.0);
+      document.getElementById('k_regime').textContent = verifyTokens <= 160 ? 'Memory-Bound Sweet Spot' : (verifyTokens <= 307 ? 'Near Roofline Knee' : 'Compute-Bound Saturation!');
+
+      document.getElementById('k_gpus').textContent = totalGpus + ' GPUs';
+      document.getElementById('k_tco').textContent = '$' + annualTco.toLocaleString() + '/yr (' + prefillGpus + 'P + ' + (decodeReplicas * 2) + 'D)';
+
+      document.getElementById('b_std_txt').textContent = stdStepMs.toFixed(1) + ' ms (' + (1000.0 / stdStepMs).toFixed(1) + ' tok/s)';
+      document.getElementById('b_std').style.width = Math.min(100, (stdStepMs / 30.0) * 100) + '%';
+
+      document.getElementById('b_spec_txt').textContent = p99TpotMs.toFixed(1) + ' ms (' + tokPerSecUser.toFixed(1) + ' tok/s)';
+      document.getElementById('b_spec').style.width = Math.min(100, (p99TpotMs / 30.0) * 100) + '%';
+      document.getElementById('b_spec').style.background = p99TpotMs <= 10.0 ? '#10b981' : '#ef4444';
+
+      document.getElementById('b_roof_txt').textContent = roofPct.toFixed(1) + '% of Ridge Point';
+      document.getElementById('b_roof').style.width = roofPct + '%';
+      document.getElementById('b_roof').style.background = verifyTokens <= 160 ? '#38bdf8' : (verifyTokens <= 307 ? '#f59e0b' : '#ef4444');
+    }
+    ['qps', 'batch', 'gamma', 'alpha', 'draft_type', 'adaptive'].forEach(id => {
+      document.getElementById(id).addEventListener('input', recalc);
+    });
+    recalc();
+  </script>
+</body>
+</html>
