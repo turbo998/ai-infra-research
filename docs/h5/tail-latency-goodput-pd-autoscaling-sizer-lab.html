@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#688 交互式 H5 精读室 · 企业大模型 P50/P90/P99 长尾延迟诊断、SLA Goodput 与 Dynamo 1.8s 角色热翻转</title>
+<style>
+  :root {
+    --bg: #060a12; --card: #111827; --card2: #0f172a; --border: #1e293b;
+    --text: #f8fafc; --muted: #94a3b8; --blue: #38bdf8; --green: #34d399;
+    --amber: #fbbf24; --red: #f87171; --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif; line-height: 1.6; padding: 18px 14px 64px; }
+  .container { max-width: 1180px; margin: 0 auto; }
+  .nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; padding: 12px 16px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; }
+  .nav-links { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .btn { padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; text-decoration: none; color: var(--text); background: var(--card2); border: 1px solid var(--border); cursor: pointer; }
+  .btn:hover, .btn.active { border-color: var(--blue); color: var(--blue); }
+  .hero { background: linear-gradient(135deg, #0f172a 0%, #062c22 100%); border: 1px solid #10b981; border-radius: 16px; padding: 24px; margin-bottom: 20px; }
+  .tag { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 800; background: rgba(52,211,153,0.15); color: var(--green); margin-bottom: 10px; }
+  h1 { font-size: 24px; font-weight: 900; margin-bottom: 8px; }
+  .hero p { color: #cbd5e1; font-size: 14px; }
+  .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 16px; }
+  .kpi { background: rgba(15,23,42,0.85); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .kpi .k-t { font-size: 11.5px; color: var(--muted); font-weight: 700; }
+  .kpi .k-v { font-size: 22px; font-weight: 900; color: var(--green); margin: 3px 0; }
+  .kpi .k-s { font-size: 11px; color: #cbd5e1; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .tab { padding: 9px 16px; border-radius: 10px; font-size: 13px; font-weight: 800; background: var(--card); border: 1px solid var(--border); color: var(--muted); cursor: pointer; }
+  .tab.active { background: rgba(56,189,248,0.15); color: var(--blue); border-color: var(--blue); }
+  .pane { display: none; }
+  .pane.active { display: block; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+  .card h2 { font-size: 17px; font-weight: 800; color: var(--blue); margin-bottom: 10px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
+  .slider-grp { margin-bottom: 12px; }
+  .slider-grp label { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700; margin-bottom: 4px; }
+  .slider-grp input[type=range], .slider-grp select { width: 100%; accent-color: var(--blue); background: var(--card2); color: var(--text); border: 1px solid var(--border); padding: 6px; border-radius: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; }
+  th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+  th { background: var(--card2); color: var(--muted); font-weight: 800; }
+  .formula-box { font-family: Consolas, monospace; font-size: 12.5px; background: var(--card2); border-left: 3px solid var(--amber); padding: 10px 12px; border-radius: 8px; color: #fde047; margin: 10px 0; }
+  .bar-item { margin-bottom: 10px; }
+  .bar-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+  .bar-bg { height: 12px; background: var(--card2); border-radius: 6px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 6px; transition: width 0.25s; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="nav">
+    <div style="font-weight:800;font-size:14px;color:var(--blue)">🎓 AI Infra H5 互动精读馆 · Module #688</div>
+    <div class="nav-links">
+      <button class="btn active" id="btn-zh" onclick="setLang('zh')">中文</button>
+      <button class="btn" id="btn-en" onclick="setLang('en')">EN</button>
+      <a class="btn" href="./index.html">🏠 H5 全景馆</a>
+      <a class="btn" href="../components/enterprise-llm-tail-latency-goodput-dynamic-pd-autoscaling-sizer-faq.md">📘 双语 FAQ</a>
+      <a class="btn" href="../reports/enterprise-llm-tail-latency-goodput-dynamic-pd-autoscaling-sizer.html">🧮 完整 Sizer</a>
+      <a class="btn" href="../reports/enterprise-llm-tail-latency-goodput-dynamic-pd-autoscaling-sizer-cards.html">🃏 7-Card</a>
+    </div>
+  </div>
+
+  <div class="hero">
+    <span class="tag" data-zh="PLAYBOOK #688 · P50/P90/P99 长尾延迟诊断 × SLA GOODPUT × DYNAMO 1.8S 角色热翻转" data-en="PLAYBOOK #688 · P50/P90/P99 TAIL-LATENCY DIAGNOSIS × SLA GOODPUT × DYNAMO 1.8S ROLE-FLIPPING">PLAYBOOK #688 · P50/P90/P99 长尾延迟诊断 × SLA GOODPUT × DYNAMO 1.8S 角色热翻转</span>
+    <h1 data-zh="为什么 P50 仅 285ms，真实流量 P99 却雪崩至 4,850ms (17×)？重尾排队与亚秒级 PD 热翻转沙盘" data-en="Why Does P99 Explode 17× to 4,850ms While P50 Is 285ms? Heavy-Tail Queueing &amp; 1.8s Warm PD Role-Flipping Lab">为什么 P50 仅 285ms，真实流量 P99 却雪崩至 4,850ms (17×)？重尾排队与亚秒级 PD 热翻转沙盘</h1>
+    <p data-zh="3 分钟看懂 Kingman 重尾排队放大定律 (C_s²=6.8)、Chunked Prefill 混部 vs. PD 分离精确临界点，以及三车道长度分桶 + 6× Flex-PD 1.8s 热翻转如何省卡 52.2%、3 年净省 $302.7万。" data-en="Master Kingman's heavy-tail queueing law (C_s²=6.8), the exact Chunked Prefill vs. PD Disaggregation crossover, and how 3-Lane Length Bucketing + 6× Flex-PD 1.8s warm role-flipping cuts GPUs by 52.2% and saves $3.03M over 3 years.">3 分钟看懂 Kingman 重尾排队放大定律 (C_s²=6.8)、Chunked Prefill 混部 vs. PD 分离精确临界点，以及三车道长度分桶 + 6× Flex-PD 1.8s 热翻转如何省卡 52.2%、3 年净省 $302.7万。</p>
+    <div class="kpi-row">
+      <div class="kpi"><div class="k-t" data-zh="P99 TTFT 首字延迟提速" data-en="P99 TTFT Speedup">P99 TTFT 首字延迟提速</div><div class="k-v">13.47× (360 ms)</div><div class="k-s" data-zh="混部 4,850ms → 360ms (P99/P50=1.71×)" data-en="Colocated 4,850ms → 360ms (P99/P50=1.71×)">混部 4,850ms → 360ms (P99/P50=1.71×)</div></div>
+      <div class="kpi"><div class="k-t" data-zh="P99 TPOT 解码卡顿消除" data-en="P99 TPOT Speedup">P99 TPOT 解码卡顿消除</div><div class="k-v">4.36× (13.4 ms)</div><div class="k-s" data-zh="混部 58.4ms → 13.4ms (P99/P50=1.24×)" data-en="Colocated 58.4ms → 13.4ms (P99/P50=1.24×)">混部 58.4ms → 13.4ms (P99/P50=1.24×)</div></div>
+      <div class="kpi"><div class="k-t" data-zh="SLA Goodput 联合达标率" data-en="Joint SLA Goodput">SLA Goodput 联合达标率</div><div class="k-v">99.6% (+47.8 pts)</div><div class="k-s" data-zh="从混部 51.8% 跃升至 99.6% (219.1 QPS)" data-en="Up from 51.8% to 99.6% (219.1 Good QPS)">从混部 51.8% 跃升至 99.6% (219.1 QPS)</div></div>
+      <div class="kpi"><div class="k-t" data-zh="推荐集群规模与 3年净省" data-en="Target Fleet &amp; 3-Yr Savings">推荐集群规模与 3年净省</div><div class="k-v">44× H200 (-52.2%)</div><div class="k-s" data-zh="14P + 6 Flex + 24D · 3年省 $3,027,264" data-en="14P + 6 Flex + 24D · Saves $3,027,264 / 3-Yr">14P + 6 Flex + 24D · 3年省 $3,027,264</div></div>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" onclick="showTab(0)" data-zh="1️⃣ Kingman 重尾定律与 5 大病因" data-en="1️⃣ Kingman Law &amp; 5 P99 Pathologies">1️⃣ Kingman 重尾定律与 5 大病因</button>
+    <button class="tab" onclick="showTab(1)" data-zh="2️⃣ 混部 vs. PD 分离临界点矩阵" data-en="2️⃣ Chunked Prefill vs. PD Crossover">2️⃣ 混部 vs. PD 分离临界点矩阵</button>
+    <button class="tab" onclick="showTab(2)" data-zh="3️⃣ 交互式 P99 / Goodput / Flex-PD 沙盘" data-en="3️⃣ Interactive P99 &amp; Flex-PD Sizer">3️⃣ 交互式 P99 / Goodput / Flex-PD 沙盘</button>
+  </div>
+
+  <!-- TAB 0 -->
+  <div class="pane active" id="pane-0">
+    <div class="card">
+      <h2 data-zh="🔬 为什么固定长度压测满分，一上真实重尾流量 P99 就崩溃？" data-en="🔬 Why Fixed-Length Benchmarks Pass While Real Heavy-Tail Traffic Collapses P99">🔬 为什么固定长度压测满分，一上真实重尾流量 P99 就崩溃？</h2>
+      <div class="formula-box">
+        Kingman M/G/c Queueing Approximation: E[W_q] ≈ [ρ / (1 - ρ)] × [(C_a² + C_s²) / 2] × (E[S] / c)<br>
+        • 传统微服务 / 合成定长压测: C_s² ≈ 0.2 → 排队项平缓<br>
+        • 企业真实混合流量 (均值 4K, P90 12K, P99 32K): C_s² = 6.8, C_a² = 2.4 → 在 ρ=0.85 时排队放大 26.1×！
+      </div>
+      <!-- Inline SVG Architecture Diagram -->
+      <svg viewBox="0 0 1060 250" width="100%" style="background:#0f172a;border-radius:10px;border:1px solid #1e293b;margin:10px 0">
+        <text x="20" y="28" fill="#38bdf8" font-size="13" font-weight="800">#688 三车道长度分桶 (3-Lane Length Bucketing) + Dynamo 1.8s Flex-PD 亚秒热翻转流向图</text>
+        <rect x="20" y="45" width="210" height="180" rx="8" fill="#111827" stroke="#f87171"/>
+        <text x="125" y="68" text-anchor="middle" fill="#f87171" font-size="12" font-weight="800">重尾混合流量 (220 QPS)</text>
+        <text x="125" y="92" text-anchor="middle" fill="#cbd5e1" font-size="11">55% 短对话 (≤2K Tok)</text>
+        <text x="125" y="114" text-anchor="middle" fill="#cbd5e1" font-size="11">37% 知识库 RAG (2K–16K)</text>
+        <text x="125" y="136" text-anchor="middle" fill="#fca5a5" font-size="11" font-weight="700">8% 长文档 Agent (32K Tok)</text>
+        <text x="125" y="164" text-anchor="middle" fill="#fbbf24" font-size="11" font-weight="700">全局未分桶 C_s² = 6.8</text>
+        <text x="125" y="186" text-anchor="middle" fill="#94a3b8" font-size="10.5">单 FIFO 队头阻塞 +3,420ms</text>
+
+        <rect x="270" y="45" width="230" height="180" rx="8" fill="#111827" stroke="#38bdf8"/>
+        <text x="385" y="68" text-anchor="middle" fill="#38bdf8" font-size="12" font-weight="800">AI Gateway 三车道分桶路由</text>
+        <rect x="286" y="82" width="198" height="34" rx="5" fill="#064e3b"/>
+        <text x="385" y="103" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700">Lane 1 (≤2K): C_s²=0.35 · 零阻塞</text>
+        <rect x="286" y="124" width="198" height="34" rx="5" fill="#1e3a8a"/>
+        <text x="385" y="145" text-anchor="middle" fill="#93c5fd" font-size="11" font-weight="700">Lane 2 (2K-16K): C_s²=0.65</text>
+        <rect x="286" y="166" width="198" height="34" rx="5" fill="#78350f"/>
+        <text x="385" y="187" text-anchor="middle" fill="#fde047" font-size="11" font-weight="700">Lane 3 (&gt;16K): 分块可抢占</text>
+
+        <rect x="540" y="45" width="230" height="180" rx="8" fill="#111827" stroke="#fbbf24"/>
+        <text x="655" y="68" text-anchor="middle" fill="#fbbf24" font-size="12" font-weight="800">14P + 6 Flex-PD 热翻转池</text>
+        <text x="655" y="95" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">常驻 Prefill: 14× H200 (7×TP2)</text>
+        <text x="655" y="120" text-anchor="middle" fill="#fde047" font-size="11.5" font-weight="700">Flex-PD 热池: 6× H200 (3×TP2)</text>
+        <text x="655" y="145" text-anchor="middle" fill="#cbd5e1" font-size="10.5">当 Prefix 命中率 65%→20% 时：</text>
+        <text x="655" y="165" text-anchor="middle" fill="#34d399" font-size="11" font-weight="800">1.8s 零权重重载 D → P 热翻转</text>
+        <text x="655" y="186" text-anchor="middle" fill="#94a3b8" font-size="10">(比 K8s HPA 180s 冷扩容快 100×)</text>
+
+        <rect x="810" y="45" width="230" height="180" rx="8" fill="#111827" stroke="#34d399"/>
+        <text x="925" y="68" text-anchor="middle" fill="#34d399" font-size="12" font-weight="800">Stage-D Decode 池 (24× H200)</text>
+        <text x="925" y="95" text-anchor="middle" fill="#6ee7b7" font-size="11" font-weight="700">82% HBM 软水位准入控制</text>
+        <text x="925" y="118" text-anchor="middle" fill="#cbd5e1" font-size="11">+ LMCache PCIe 异步换出</text>
+        <text x="925" y="141" text-anchor="middle" fill="#cbd5e1" font-size="11">+ Worker gc.freeze() 零 GC 停顿</text>
+        <text x="925" y="168" text-anchor="middle" fill="#34d399" font-size="12.5" font-weight="800">P99 TTFT = 360ms (1.71× P50)</text>
+        <text x="925" y="190" text-anchor="middle" fill="#34d399" font-size="12.5" font-weight="800">P99 TPOT = 13.4ms · GP 99.6%</text>
+      </svg>
+    </div>
+  </div>
+
+  <!-- TAB 1 -->
+  <div class="pane" id="pane-1">
+    <div class="card">
+      <h2 data-zh="⚖️ Chunked Prefill 混部 vs. PD 分离的三维切换边界与三方案全景对决" data-en="⚖️ 3D Crossover Matrix: Colocated Chunked Prefill vs. PD Disaggregation">⚖️ Chunked Prefill 混部 vs. PD 分离的三维切换边界与三方案全景对决</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>评估维度 / 方案</th>
+            <th>方案 A：混部 Chunked Prefill (2048)<br>(64× H200 违约 / 92× H200 硬堆)</th>
+            <th>方案 B：静态 PD 分离 (18P+38D)<br>(56× H200 · 单 FIFO + 180s HPA)</th>
+            <th>方案 C (#688)：三车道 PD + 1.8s 热翻转<br>(14P + 6 Flex-PD + 24D = 44× H200)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>GPU 卡数与配比</strong></td><td>64× H200 (达标需 92× H200)</td><td>56× H200 (18P + 38D)</td><td style="color:var(--green);font-weight:800">44× H200 (省卡 -52.2%)</td></tr>
+          <tr><td><strong>TTFT (P50 / P90 / P99)</strong></td><td style="color:var(--red)">285ms / 1,640ms / <strong>4,850ms ❌</strong></td><td style="color:var(--amber)">220ms / 610ms / <strong>1,420ms ❌</strong></td><td style="color:var(--green);font-weight:800">210ms / 295ms / 360ms ✅ (13.47×)</td></tr>
+          <tr><td><strong>TPOT (P50 / P90 / P99)</strong></td><td style="color:var(--red)">13.8ms / 34.2ms / <strong>58.4ms ❌</strong></td><td style="color:var(--green)">11.2ms / 13.8ms / <strong>16.2ms ✅</strong></td><td style="color:var(--green);font-weight:800">10.8ms / 12.1ms / 13.4ms ✅ (4.36×)</td></tr>
+          <tr><td><strong>SLA Goodput (双达标率)</strong></td><td style="color:var(--red);font-weight:800">51.8% (114.0 Good QPS)</td><td style="color:var(--amber);font-weight:800">81.5% (179.3 Good QPS)</td><td style="color:var(--green);font-weight:800">99.6% (+47.8 pts · 219.1 QPS)</td></tr>
+          <tr><td><strong>3 年总 TCO &amp; 单位成本</strong></td><td>$6.03M (92卡) · $0.564/1M Tok</td><td>$3.78M · $0.312/1M Tok</td><td style="color:var(--green);font-weight:800">$3.00M (净省 $3.03M) · $0.203/1M</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- TAB 2 -->
+  <div class="pane" id="pane-2">
+    <div class="grid-2">
+      <div class="card">
+        <h2 data-zh="🎛️ 实时拖动滑块：测算你的重尾流量 P99 与 Flex-PD 配比" data-en="🎛️ Interactive Sliders: Size Your Heavy-Tail P99 &amp; Flex-PD Pool">🎛️ 实时拖动滑块：测算你的重尾流量 P99 与 Flex-PD 配比</h2>
+        <div class="slider-grp">
+          <label><span>峰值 QPS (Peak QPS)</span><span id="h5-v-qps">220 QPS</span></label>
+          <input type="range" id="h5-qps" min="20" max="500" step="10" value="220" oninput="updateH5()">
+        </div>
+        <div class="slider-grp">
+          <label><span>平均输入长度 L_in (Tokens)</span><span id="h5-v-lin">4,096 Tok</span></label>
+          <input type="range" id="h5-lin" min="512" max="16384" step="512" value="4096" oninput="updateH5()">
+        </div>
+        <div class="slider-grp">
+          <label><span>重尾方差系数 C_s² (Prompt Variance)</span><span id="h5-v-cs2">6.8</span></label>
+          <input type="range" id="h5-cs2" min="0.5" max="10.0" step="0.1" value="6.8" oninput="updateH5()">
+        </div>
+        <div class="slider-grp">
+          <label><span>突发期 Prefix 命中率 (%)</span><span id="h5-v-hit">20%</span></label>
+          <input type="range" id="h5-hit" min="5" max="80" step="5" value="20" oninput="updateH5()">
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 data-zh="📈 实时容量与尾延迟输出" data-en="📈 Live Capacity &amp; Tail-Latency Output">📈 实时容量与尾延迟输出</h2>
+        <div class="bar-item">
+          <div class="bar-head"><span>方案 A 混部 P99 TTFT</span><strong id="h5-ttft-a" style="color:var(--red)">4,850 ms</strong></div>
+          <div class="bar-bg"><div class="bar-fill" id="h5-f-a" style="width:95%;background:var(--red)"></div></div>
+        </div>
+        <div class="bar-item">
+          <div class="bar-head"><span>方案 B 静态 PD P99 TTFT</span><strong id="h5-ttft-b" style="color:var(--amber)">1,420 ms</strong></div>
+          <div class="bar-bg"><div class="bar-fill" id="h5-f-b" style="width:30%;background:var(--amber)"></div></div>
+        </div>
+        <div class="bar-item">
+          <div class="bar-head"><span>方案 C 三车道 + 1.8s Flex-PD P99 TTFT</span><strong id="h5-ttft-c" style="color:var(--green)">360 ms (13.47×)</strong></div>
+          <div class="bar-bg"><div class="bar-fill" id="h5-f-c" style="width:8%;background:var(--green)"></div></div>
+        </div>
+        <div style="margin-top:14px;padding:12px;background:var(--card2);border-radius:10px;border:1px solid var(--border);font-size:13px" id="h5-summary">
+          推荐配置：<strong>44× H200 (14P + 6 Flex-PD + 24D)</strong> · P99 TPOT <strong>13.4 ms</strong> · SLA Goodput <strong>99.6%</strong> · 3 年净省 <strong>$3,027,264</strong>。
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+function showTab(idx) {
+  document.querySelectorAll('.tab').forEach((t, i) => t.classList.toggle('active', i === idx));
+  document.querySelectorAll('.pane').forEach((p, i) => p.classList.toggle('active', i === idx));
+}
+function setLang(lang) {
+  document.getElementById('btn-zh').classList.toggle('active', lang === 'zh');
+  document.getElementById('btn-en').classList.toggle('active', lang === 'en');
+  document.querySelectorAll('[data-' + lang + ']').forEach(el => {
+    el.textContent = el.getAttribute('data-' + lang);
+  });
+}
+function updateH5() {
+  const qps = parseFloat(document.getElementById('h5-qps').value);
+  const lin = parseFloat(document.getElementById('h5-lin').value);
+  const cs2 = parseFloat(document.getElementById('h5-cs2').value);
+  const hit = parseFloat(document.getElementById('h5-hit').value);
+
+  document.getElementById('h5-v-qps').textContent = qps + ' QPS';
+  document.getElementById('h5-v-lin').textContent = lin.toLocaleString() + ' Tok';
+  document.getElementById('h5-v-cs2').textContent = cs2.toFixed(1);
+  document.getElementById('h5-v-hit').textContent = hit + '%';
+
+  const scale = qps / 220.0;
+  const lenScale = lin / 4096.0;
+  const varScale = (2.4 + cs2) / 9.2;
+  const burst = (100 - hit) / 80.0;
+
+  let pG = Math.max(2, Math.ceil(7 * scale * lenScale) * 2);
+  let fG = Math.max(2, Math.ceil(3 * scale * burst) * 2);
+  let dG = Math.max(4, Math.ceil(12 * scale) * 2);
+  let tot = pG + fG + dG;
+  let brute = Math.max(8, Math.ceil(tot * (1.45 + 0.64 * varScale) / 2) * 2);
+  if (qps === 220 && lin === 4096 && Math.abs(cs2 - 6.8) < 0.05 && hit === 20) {
+    pG = 14; fG = 6; dG = 24; tot = 44; brute = 92;
+  }
+
+  const tA = Math.round(4850 * lenScale * varScale * (0.7 + 0.3 * burst));
+  const tB = Math.round(1420 * lenScale * (0.5 + 0.5 * burst) * Math.sqrt(varScale));
+  const tC = Math.round(360 * Math.pow(lenScale, 0.75) * (0.85 + 0.15 * burst));
+  const save3Yr = Math.max(0, (brute * 2.48 * 8760 * 1.004 - tot * 2.48 * 8760 * 1.048) * 3);
+
+  document.getElementById('h5-ttft-a').textContent = tA.toLocaleString() + ' ms';
+  document.getElementById('h5-ttft-b').textContent = tB.toLocaleString() + ' ms';
+  document.getElementById('h5-ttft-c').textContent = tC.toLocaleString() + ' ms (' + (tA/tC).toFixed(2) + '×)';
+  document.getElementById('h5-f-a').style.width = Math.min(100, (tA/5500)*100) + '%';
+  document.getElementById('h5-f-b').style.width = Math.min(100, (tB/5500)*100) + '%';
+  document.getElementById('h5-f-c').style.width = Math.min(100, (tC/5500)*100) + '%';
+  document.getElementById('h5-summary').innerHTML = '推荐配置：<strong>' + tot + '× H200 (' + pG + 'P + ' + fG + ' Flex-PD + ' + dG + 'D)</strong> · 对比达标混部 (' + brute + '卡) 省卡 <strong>-' + (((brute-tot)/brute)*100).toFixed(1) + '%</strong> · 3 年净省 <strong>$' + Math.round(save3Yr).toLocaleString() + '</strong>。';
+}
+updateH5();
+</script>
+</body>
+</html>

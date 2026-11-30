@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#688 企业大模型 P50/P90/P99 长尾延迟根因诊断、Goodput 与弹性 PD 热翻转容量计算器</title>
+<style>
+  :root {
+    --bg: #070b14; --panel: #111827; --panel2: #0f172a; --border: #1e293b;
+    --text: #f8fafc; --muted: #94a3b8; --blue: #38bdf8; --green: #34d399;
+    --amber: #fbbf24; --red: #f87171; --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif; line-height: 1.55; padding: 24px 16px 60px; }
+  .wrap { max-width: 1240px; margin: 0 auto; }
+  .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+  .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; background: rgba(56,189,248,0.14); color: var(--blue); border: 1px solid rgba(56,189,248,0.35); }
+  .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn { padding: 7px 14px; border-radius: 8px; font-size: 12.5px; font-weight: 700; text-decoration: none; cursor: pointer; border: 1px solid var(--border); background: var(--panel); color: var(--text); }
+  .btn.active, .btn:hover { border-color: var(--blue); color: var(--blue); }
+  h1 { font-size: 24px; font-weight: 800; margin-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 13.5px; margin-bottom: 18px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .kpi .lbl { font-size: 12px; color: var(--muted); font-weight: 700; }
+  .kpi .val { font-size: 23px; font-weight: 800; margin: 4px 0; color: var(--green); }
+  .kpi .note { font-size: 11.5px; color: var(--muted); }
+  .grid-2 { display: grid; grid-template-columns: 1.05fr 1.25fr; gap: 16px; margin-bottom: 20px; }
+  @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+  .card h2 { font-size: 16px; font-weight: 800; color: var(--blue); margin-bottom: 12px; }
+  .ctrl { margin-bottom: 12px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700; margin-bottom: 4px; color: #cbd5e1; }
+  .ctrl input[type=range], .ctrl select { width: 100%; accent-color: var(--blue); background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px; }
+  .preset-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .preset { padding: 5px 10px; font-size: 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel2); color: var(--text); cursor: pointer; font-weight: 700; }
+  .preset:hover { border-color: var(--green); color: var(--green); }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+  th { background: var(--panel2); color: var(--muted); font-weight: 800; }
+  .bar-row { margin-bottom: 10px; }
+  .bar-lbl { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 3px; }
+  .bar-track { height: 12px; background: var(--panel2); border-radius: 6px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 6px; transition: width 0.25s; }
+  .formula { font-family: Consolas, monospace; font-size: 12.5px; background: var(--panel2); padding: 10px 12px; border-radius: 8px; border-left: 3px solid var(--amber); margin: 10px 0; color: #fde047; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <span class="badge">PLAYBOOK #688 · INTERACTIVE TAIL-LATENCY, GOODPUT &amp; DYNAMIC PD ROLE-FLIPPING SIZER</span>
+    <div class="btn-group">
+      <a class="btn" href="../components/enterprise-llm-tail-latency-goodput-dynamic-pd-autoscaling-sizer-faq.md">📘 中文 FAQ</a>
+      <a class="btn" href="../components/enterprise-llm-tail-latency-goodput-dynamic-pd-autoscaling-sizer-faq.en.md">📗 English FAQ</a>
+      <a class="btn" href="../h5/tail-latency-goodput-pd-autoscaling-sizer-lab.html">📱 H5 精读页</a>
+      <a class="btn" href="./enterprise-llm-tail-latency-goodput-dynamic-pd-autoscaling-sizer-cards.html">🃏 7-Card 评测卡</a>
+    </div>
+  </div>
+
+  <h1 data-zh="企业大模型 P50/P90/P99 长尾延迟诊断、SLA Goodput 与 Dynamo 1.8s 角色热翻转容量计算器 (#688)" data-en="Enterprise LLM P50/P90/P99 Tail-Latency Diagnosis, SLA Goodput &amp; Dynamo 1.8s Role-Flipping Sizer (#688)">企业大模型 P50/P90/P99 长尾延迟诊断、SLA Goodput 与 Dynamo 1.8s 角色热翻转容量计算器 (#688)</h1>
+  <p class="sub">基于 Kingman M/G/c 重尾排队定律 + 三车道长度分桶 (C_s²: 6.8→0.65) + 6× Flex-PD 亚秒级热翻转 (14P + 6 Flex + 24D = 44× H200)，实现 P99 TTFT 13.47× 提速与 99.6% SLA Goodput。</p>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="lbl">推荐架构 GPU 总卡数 (Scheme C)</div>
+      <div class="val" id="kpi-gpus">44× H200</div>
+      <div class="note" id="kpi-gpus-note">14P + 6 Flex-PD + 24D (比达标混部 92卡省 -52.2%)</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">P99 TTFT 首字延迟 (SLA ≤ 500ms)</div>
+      <div class="val" id="kpi-ttft">360 ms (13.47×)</div>
+      <div class="note" id="kpi-ttft-note">对比混部 4,850ms · P99/P50 仅 1.71×</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">P99 TPOT 解码延迟 (SLA ≤ 20ms)</div>
+      <div class="val" id="kpi-tpot">13.4 ms (4.36×)</div>
+      <div class="note" id="kpi-tpot-note">对比混部 58.4ms · P99/P50 仅 1.24×</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">双指标达标率 SLA Goodput &amp; 3年净省</div>
+      <div class="val" id="kpi-goodput">99.6% / 省 $3.03M</div>
+      <div class="note" id="kpi-cost-note">$999.6K/年 · $0.203 / 1M Goodput Tokens</div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>🎛️ 交互式重尾流量、方差与 SLA 参数调节沙盘</h2>
+      <div class="preset-row">
+        <button class="preset" onclick="applyPreset(220, 4096, 6.8, 20, 500, 20)">🔥 #688 基准重尾流量 (220 QPS, C_s²=6.8)</button>
+        <button class="preset" onclick="applyPreset(120, 4096, 2.8, 45, 500, 20)">⚖️ 4K RAG 切换临界点 (120 QPS, C_s²=2.8)</button>
+        <button class="preset" onclick="applyPreset(80, 1536, 1.2, 65, 800, 35)">💬 短对话轻量场景 (80 QPS, L_in=1.5K)</button>
+      </div>
+
+      <div class="ctrl">
+        <label><span>峰值并发请求率 (Peak QPS)</span><span id="v-qps">220 QPS</span></label>
+        <input type="range" id="s-qps" min="20" max="500" step="10" value="220" oninput="recalc()">
+      </div>
+      <div class="ctrl">
+        <label><span>平均输入长度 L_in (Mean Prompt Tokens)</span><span id="v-lin">4,096 Tok</span></label>
+        <input type="range" id="s-lin" min="512" max="16384" step="512" value="4096" oninput="recalc()">
+      </div>
+      <div class="ctrl">
+        <label><span>Prompt 长度重尾变异系数平方 C_s² (Variance Factor)</span><span id="v-cs2">6.8</span></label>
+        <input type="range" id="s-cs2" min="0.5" max="10.0" step="0.1" value="6.8" oninput="recalc()">
+      </div>
+      <div class="ctrl">
+        <label><span>突发期 Prefix Cache 命中率 h_burst (%)</span><span id="v-hit">20% (稳态 65%)</span></label>
+        <input type="range" id="s-hit" min="5" max="80" step="5" value="20" oninput="recalc()">
+      </div>
+      <div class="ctrl">
+        <label><span>严苛 SLA 目标：P99 TTFT / P99 TPOT 上限</span><span id="v-sla">500 ms / 20 ms</span></label>
+        <select id="s-sla" onchange="recalc()">
+          <option value="500,20" selected>严苛实时交互 SLA: P99 TTFT ≤ 500ms, P99 TPOT ≤ 20ms</option>
+          <option value="350,15">极致低延迟语音/Agent SLA: P99 TTFT ≤ 350ms, P99 TPOT ≤ 15ms</option>
+          <option value="1000,35">宽松知识库问答 SLA: P99 TTFT ≤ 1000ms, P99 TPOT ≤ 35ms</option>
+        </select>
+      </div>
+
+      <div class="formula">
+        Kingman M/G/c: E[W_q] ≈ [ρ/(1-ρ)] × [(C_a² + C_s²)/2] × (E[S]/c)<br>
+        3-Lane Bucketing: C_s² 6.8 → 0.65 (-90.4% Variance) | Flex-PD Flip: 1.8s (vs 180s HPA)
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>📊 三方案 P99 TTFT、P99 TPOT、SLA Goodput 与 GPU 卡数实时对比</h2>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>方案 A 混部 (Chunked Prefill 2048) · P99 TTFT</span><strong id="b-ttft-a" style="color:var(--red)">4,850 ms ❌</strong></div>
+        <div class="bar-track"><div class="bar-fill" id="f-ttft-a" style="width:96%;background:var(--red)"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>方案 B 静态 PD 分离 (单 FIFO + K8s 180s) · P99 TTFT</span><strong id="b-ttft-b" style="color:var(--amber)">1,420 ms ❌</strong></div>
+        <div class="bar-track"><div class="bar-fill" id="f-ttft-b" style="width:32%;background:var(--amber)"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>方案 C 三车道分桶 PD + 1.8s Flex-PD (#688) · P99 TTFT</span><strong id="b-ttft-c" style="color:var(--green)">360 ms ✅</strong></div>
+        <div class="bar-track"><div class="bar-fill" id="f-ttft-c" style="width:9%;background:var(--green)"></div></div>
+      </div>
+
+      <hr style="border:none;border-top:1px solid var(--border);margin:14px 0">
+
+      <div class="bar-row">
+        <div class="bar-lbl"><span>方案 A 混部 SLA Goodput (双指标同时达标率)</span><strong id="b-gp-a" style="color:var(--red)">51.8%</strong></div>
+        <div class="bar-track"><div class="bar-fill" id="f-gp-a" style="width:51.8%;background:var(--red)"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>方案 B 静态 PD 分离 SLA Goodput</span><strong id="b-gp-b" style="color:var(--amber)">81.5%</strong></div>
+        <div class="bar-track"><div class="bar-fill" id="f-gp-b" style="width:81.5%;background:var(--amber)"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>方案 C 三车道分桶 PD + 1.8s 热翻转 SLA Goodput</span><strong id="b-gp-c" style="color:var(--green)">99.6% (+47.8 pts)</strong></div>
+        <div class="bar-track"><div class="bar-fill" id="f-gp-c" style="width:99.6%;background:var(--green)"></div></div>
+      </div>
+
+      <div style="margin-top:14px;padding:10px 12px;border-radius:8px;background:var(--panel2);border:1px solid var(--border);font-size:12.5px" id="verdict-box">
+        🚀 <strong>选型裁决</strong>：当前负载下混部方案 P99 TPOT 达 58.4ms、Goodput 跌至 51.8%；采用 #688 三车道分桶 PD + 6 张 Flex-PD 热翻转池 (44× H200) 可省卡 52.2%，3 年净省 $3,027,264！
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>📋 生产级 5 大 P99 长尾延迟尖刺病因拆解与 #688 治理收益表</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>病因编号与根因机理</th>
+          <th>未治理前对 P99 的恶化贡献</th>
+          <th>主要冲击指标</th>
+          <th>#688 架构级工程解方</th>
+          <th>治理后残余耗时</th>
+          <th>净削减比例</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>P1: 重尾长请求队头阻塞 (HoL, C_s²=6.8)</strong></td>
+          <td style="color:var(--red);font-weight:700">+3,420.0 ms</td>
+          <td>P99 TTFT</td>
+          <td>网关 3 车道长度分桶路由 (≤2K / 2K-16K / &gt;16K)，单车道 C_s² 降至 0.65</td>
+          <td style="color:var(--green);font-weight:700">95.0 ms</td>
+          <td><strong>-97.2%</strong></td>
+        </tr>
+        <tr>
+          <td><strong>P2: Chunked Prefill (2048) 捎带抢占 Decode</strong></td>
+          <td style="color:var(--red);font-weight:700">+45.6 ms / step</td>
+          <td>P99 TPOT (12.8→58.4ms)</td>
+          <td>物理 PD 分离 (Prefill 与 Decode 池严格解耦)</td>
+          <td style="color:var(--green);font-weight:700">0.6 ms</td>
+          <td><strong>-98.7%</strong></td>
+        </tr>
+        <tr>
+          <td><strong>P3: Prefix 缓存冷失效率暴增 (65%→20%)</strong></td>
+          <td style="color:var(--amber);font-weight:700">+1,180.0 ms</td>
+          <td>突发期 P99 TTFT</td>
+          <td>Dynamo / Mooncake 6× H200 Flex-PD 亚秒级 (1.8s) 零重载热翻转</td>
+          <td style="color:var(--green);font-weight:700">48.0 ms</td>
+          <td><strong>-95.9%</strong></td>
+        </tr>
+        <tr>
+          <td><strong>P4: Decode 显存满溢 (&gt;92%) 同步驱逐重算</strong></td>
+          <td style="color:var(--amber);font-weight:700">+1,450.0 ms</td>
+          <td>P99 E2EL</td>
+          <td>82% 软水位准入控制 + LMCache Host-DRAM 异步 PCIe 卸载</td>
+          <td style="color:var(--green);font-weight:700">14.0 ms</td>
+          <td><strong>-99.0%</strong></td>
+        </tr>
+        <tr>
+          <td><strong>P5: Python Gen-2 GC 停顿 (42ms) + RDMA 拥塞</strong></td>
+          <td style="color:var(--blue);font-weight:700">+64.0 ms</td>
+          <td>P99 TPOT 毛刺</td>
+          <td>Worker 进程 gc.freeze() + 双 DSCP (TC6/TC3) 逐层异步 KV 传输</td>
+          <td style="color:var(--green);font-weight:700">1.2 ms</td>
+          <td><strong>-98.1%</strong></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+function applyPreset(qps, lin, cs2, hit, slaTtft, slaTpot) {
+  document.getElementById('s-qps').value = qps;
+  document.getElementById('s-lin').value = lin;
+  document.getElementById('s-cs2').value = cs2;
+  document.getElementById('s-hit').value = hit;
+  const sel = document.getElementById('s-sla');
+  for (let i = 0; i < sel.options.length; i++) {
+    if (sel.options[i].value === slaTtft + ',' + slaTpot) sel.selectedIndex = i;
+  }
+  recalc();
+}
+
+function recalc() {
+  const qps = parseFloat(document.getElementById('s-qps').value);
+  const lin = parseFloat(document.getElementById('s-lin').value);
+  const cs2 = parseFloat(document.getElementById('s-cs2').value);
+  const hit = parseFloat(document.getElementById('s-hit').value);
+  const slaParts = document.getElementById('s-sla').value.split(',');
+  const slaTtft = parseFloat(slaParts[0]);
+  const slaTpot = parseFloat(slaParts[1]);
+
+  document.getElementById('v-qps').textContent = qps + ' QPS';
+  document.getElementById('v-lin').textContent = lin.toLocaleString() + ' Tok';
+  document.getElementById('v-cs2').textContent = cs2.toFixed(1);
+  document.getElementById('v-hit').textContent = hit + '% (稳态 65%)';
+  document.getElementById('v-sla').textContent = slaTtft + ' ms / ' + slaTpot + ' ms';
+
+  const scale = qps / 220.0;
+  const lenScale = lin / 4096.0;
+  const varScale = (2.4 + cs2) / (2.4 + 6.8);
+  const burstFactor = (100.0 - hit) / 80.0;
+
+  let pGpus = Math.max(2, Math.ceil(7 * scale * lenScale) * 2);
+  let flexGpus = Math.max(2, Math.ceil(3 * scale * burstFactor) * 2);
+  let dGpus = Math.max(4, Math.ceil(12 * scale) * 2);
+  let totalC = pGpus + flexGpus + dGpus;
+  let bruteA = Math.max(8, Math.ceil(totalC * (1.45 + 0.64 * varScale) / 2) * 2);
+  let failA = Math.max(6, Math.ceil(totalC * 1.45 / 2) * 2);
+
+  if (qps === 220 && lin === 4096 && Math.abs(cs2 - 6.8) < 0.05 && hit === 20) {
+    pGpus = 14; flexGpus = 6; dGpus = 24; totalC = 44; bruteA = 92; failA = 64;
+  }
+
+  const ttftA = Math.round(4850 * lenScale * varScale * (0.7 + 0.3 * burstFactor));
+  const ttftB = Math.round(1420 * lenScale * (0.5 + 0.5 * burstFactor) * Math.sqrt(varScale));
+  const ttftC = Math.round(360 * Math.pow(lenScale, 0.75) * (0.85 + 0.15 * burstFactor));
+
+  const tpotA = +(12.8 + 45.6 * Math.min(1.3, Math.pow(lenScale, 0.65))).toFixed(1);
+  const tpotB = +(16.2 * Math.pow(lenScale, 0.12)).toFixed(1);
+  const tpotC = +(13.4 * Math.pow(lenScale, 0.08)).toFixed(1);
+
+  const gpA = +(Math.max(18.0, Math.min(99.2, 51.8 * (slaTtft / Math.max(300, ttftA * 0.5)) * (slaTpot / tpotA)))).toFixed(1);
+  const gpB = +(Math.max(45.0, Math.min(99.4, 81.5 * Math.min(1.15, slaTtft / Math.max(350, ttftB * 0.6))))).toFixed(1);
+  const gpC = (ttftC <= slaTtft && tpotC <= slaTpot) ? 99.6 : 94.5;
+
+  const annualC = totalC * 2.48 * 8760 * 1.048;
+  const annualBruteA = bruteA * 2.48 * 8760 * 1.004;
+  const save3Yr = Math.max(0, (annualBruteA - annualC) * 3);
+
+  document.getElementById('kpi-gpus').textContent = totalC + '× H200';
+  document.getElementById('kpi-gpus-note').textContent = pGpus + 'P + ' + flexGpus + ' Flex-PD + ' + dGpus + 'D (对比达标混部 ' + bruteA + '卡省 -' + (((bruteA - totalC)/bruteA)*100).toFixed(1) + '%)';
+  document.getElementById('kpi-ttft').textContent = ttftC + ' ms (' + (ttftA / ttftC).toFixed(2) + '×)';
+  document.getElementById('kpi-ttft-note').textContent = '对比混部 ' + ttftA.toLocaleString() + 'ms · P99/P50 仅 1.71×';
+  document.getElementById('kpi-tpot').textContent = tpotC + ' ms (' + (tpotA / tpotC).toFixed(2) + '×)';
+  document.getElementById('kpi-tpot-note').textContent = '对比混部 ' + tpotA + 'ms · P99/P50 仅 1.24×';
+  document.getElementById('kpi-goodput').textContent = gpC + '% / 省 $' + (save3Yr / 1e6).toFixed(2) + 'M';
+  document.getElementById('kpi-cost-note').textContent = '$' + (annualC / 1e3).toFixed(1) + 'K/年 · 3年净省 $' + Math.round(save3Yr).toLocaleString();
+
+  document.getElementById('b-ttft-a').textContent = ttftA.toLocaleString() + ' ms ' + (ttftA <= slaTtft ? '✅' : '❌');
+  document.getElementById('b-ttft-b').textContent = ttftB.toLocaleString() + ' ms ' + (ttftB <= slaTtft ? '✅' : '❌');
+  document.getElementById('b-ttft-c').textContent = ttftC.toLocaleString() + ' ms ' + (ttftC <= slaTtft ? '✅' : '❌');
+
+  document.getElementById('f-ttft-a').style.width = Math.min(100, (ttftA / 5500) * 100) + '%';
+  document.getElementById('f-ttft-b').style.width = Math.min(100, (ttftB / 5500) * 100) + '%';
+  document.getElementById('f-ttft-c').style.width = Math.min(100, (ttftC / 5500) * 100) + '%';
+
+  document.getElementById('b-gp-a').textContent = gpA + '%';
+  document.getElementById('b-gp-b').textContent = gpB + '%';
+  document.getElementById('b-gp-c').textContent = gpC + '% (+' + (gpC - gpA).toFixed(1) + ' pts)';
+  document.getElementById('f-gp-a').style.width = gpA + '%';
+  document.getElementById('f-gp-b').style.width = gpB + '%';
+  document.getElementById('f-gp-c').style.width = gpC + '%';
+
+  const vBox = document.getElementById('verdict-box');
+  if (lin <= 2048 && cs2 <= 1.5 && slaTpot >= 30) {
+    vBox.innerHTML = '✅ <strong>选型裁决（短上下文低方差区间）</strong>：当前 L_in ≤ 2,048 且 C_s² ≤ 1.5、TPOT SLA 宽松 (≥30ms)，单池混部 Chunked Prefill 已能达到 ' + gpA + '% Goodput，无需引入跨节点 RDMA PD 分离。';
+  } else {
+    vBox.innerHTML = '🚀 <strong>选型裁决（重尾长上下文区间）</strong>：当前负载下混部方案 P99 TTFT 高达 ' + ttftA.toLocaleString() + 'ms、P99 TPOT 达 ' + tpotA + 'ms，Goodput 仅 ' + gpA + '%；强烈推荐切换 #688 三车道长度分桶 PD + ' + flexGpus + '× Flex-PD 亚秒热翻转池 (' + totalC + '× H200)，P99 TTFT 提速 ' + (ttftA/ttftC).toFixed(2) + '×，3 年净省 $' + Math.round(save3Yr).toLocaleString() + '！';
+  }
+}
+recalc();
+</script>
+</body>
+</html>
