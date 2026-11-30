@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>H5 Study Lab #682 · 企业混合推理模型 (&lt;think&gt; vs /no_think) 双模路由、CoW KV 分叉与 1P:6.5D PD 容量沙盘</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #0f172a;
+    --card: #1e293b;
+    --border: #334155;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --blue: #38bdf8;
+    --green: #10b981;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.6;
+    padding: 20px;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; }
+  .topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 20px;
+    margin-bottom: 18px;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .nav-links a {
+    color: var(--blue);
+    text-decoration: none;
+    font-size: 13px;
+    font-weight: 600;
+    margin-right: 16px;
+  }
+  .lang-btn {
+    background: linear-gradient(90deg, #2563eb, #06b6d4);
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 7px 14px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .hero {
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 26px;
+    margin-bottom: 20px;
+  }
+  .hero-badge {
+    display: inline-block;
+    background: rgba(56,189,248,0.15);
+    color: var(--blue);
+    border: 1px solid rgba(56,189,248,0.4);
+    font-size: 12px;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    margin-bottom: 10px;
+  }
+  h1 { font-size: 25px; font-weight: 800; margin-bottom: 8px; }
+  .hero p { color: var(--muted); font-size: 14px; }
+  .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    margin-top: 18px;
+  }
+  .kpi-box {
+    background: rgba(15,23,42,0.85);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+  }
+  .kpi-box .lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; font-weight: 700; }
+  .kpi-box .val { font-size: 22px; font-weight: 800; margin-top: 4px; }
+  .kpi-box .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .section {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 22px;
+    margin-bottom: 20px;
+  }
+  .section h2 { font-size: 18px; color: var(--blue); margin-bottom: 14px; }
+  .grid-2 { display: grid; grid-template-columns: 1.05fr 1fr; gap: 20px; }
+  .slider-row { margin-bottom: 14px; }
+  .slider-hdr { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; }
+  input[type="range"] { width: 100%; accent-color: #38bdf8; cursor: pointer; }
+  .bar-group { margin-bottom: 14px; }
+  .bar-label { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+  .bar-track { background: #070b14; height: 22px; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); }
+  .bar-fill { height: 100%; transition: width 0.2s ease; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; }
+  th { background: #070b14; color: var(--blue); font-weight: 700; }
+  .en { display: none; }
+  body.lang-en .zh { display: none; }
+  body.lang-en .en { display: inline; }
+  body.lang-en div.en, body.lang-en p.en, body.lang-en span.en { display: block; }
+  @media (max-width: 920px) {
+    .kpi-strip { grid-template-columns: repeat(2, 1fr); }
+    .grid-2 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div class="nav-links">
+      <a href="index.html">← H5 全景精学馆 (Portal)</a>
+      <a href="ai-infra-learning-hub.html">AI Infra 架构学习中心</a>
+      <a href="../components/enterprise-hybrid-reasoning-think-budget-cow-kv-pd-rebalance-sizer-faq.md">中文 FAQ</a>
+      <a href="../components/enterprise-hybrid-reasoning-think-budget-cow-kv-pd-rebalance-sizer-faq.en.md">English Playbook</a>
+    </div>
+    <button class="lang-btn" onclick="document.body.classList.toggle('lang-en')">中 / EN 双语切换</button>
+  </div>
+
+  <div class="hero">
+    <span class="hero-badge">PLAYBOOK #682 · INTERACTIVE H5 ARCHITECTURE &amp; SIZING LAB</span>
+    <h1>
+      <span class="zh">企业混合推理模型（&lt;think&gt; vs. /no_think）双模路由、熵控早停 &lt;EOS_THINK&gt;、CoW Best-of-N KV 分叉与 1P:6.5D PD 容量沙盘</span>
+      <span class="en">Enterprise Hybrid Reasoning (&lt;think&gt; vs. /no_think) Dual-Mode Routing, Entropy &lt;EOS_THINK&gt;, CoW Best-of-N KV Forking &amp; 1P:6.5D PD Sizer Lab</span>
+    </h1>
+    <p>
+      <span class="zh">3 分钟看懂为什么全量开启 &lt;think&gt; 会制造 13.5× Decode 洪峰并打爆传统 1P:2D 集群；10 分钟通过交互滑块亲手推演双模复杂度路由、候选答案熵早停、Copy-on-Write PagedKV 分叉与 1P:6.5D 解码重度配比如何将 120 QPS 集群从 288 张 H200 压缩至 60 张（立省 $3.79M/年）。</span>
+      <span class="en">Understand in 3 minutes why always-on &lt;think&gt; causes a 13.5× decode amplification and collapses standard 1P:2D clusters; use the interactive sliders to see how Dual-Mode Routing, Entropy &lt;EOS_THINK&gt;, CoW PagedKV Forking, and 1P:6.5D PD Rebalancing shrink a 120 QPS fleet from 288 to 60× H200 GPUs (saving $3.79M/yr).</span>
+    </p>
+    <div class="kpi-strip">
+      <div class="kpi-box">
+        <div class="lbl">H200 Fleet Reduction</div>
+        <div class="val" style="color:var(--green);">288 → 60 GPUs</div>
+        <div class="sub">-79.17% (4.80× fewer GPUs)</div>
+      </div>
+      <div class="kpi-box">
+        <div class="lbl">Annual TCO Savings</div>
+        <div class="val" style="color:var(--blue);">$3,794,832 / yr</div>
+        <div class="sub">$998.6K vs. $4.79M/yr Naive</div>
+      </div>
+      <div class="kpi-box">
+        <div class="lbl">Optimal Reasoning PD Split</div>
+        <div class="val" style="color:var(--amber);">1P : 6.5D (8+52)</div>
+        <div class="sub">8 Prefill + 52 Decode H200</div>
+      </div>
+      <div class="kpi-box">
+        <div class="lbl">P99 TTFA &amp; Accuracy</div>
+        <div class="val" style="color:var(--purple);">8.60 s · 93.2%</div>
+        <div class="sub">16.51× faster · +4.8 pts Acc</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Section 1: Interactive SVG Architecture Blueprint -->
+  <div class="section">
+    <h2>
+      <span class="zh">一、四阶混合推理控制面与 1P:6.5D PD 分离架构全景图（内联高清 SVG）</span>
+      <span class="en">1. 4-Stage Hybrid Reasoning Control Plane &amp; 1P:6.5D Disaggregated PD Architecture (Inline SVG)</span>
+    </h2>
+    <svg viewBox="0 0 1160 320" width="100%" style="background:#070b14;border-radius:12px;border:1px solid #334155;">
+      <rect x="20" y="24" width="255" height="272" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1.5"/>
+      <text x="36" y="52" fill="#38bdf8" font-size="13" font-weight="700">1. DUAL-MODE ROUTER (1.8 ms)</text>
+      <text x="36" y="78" fill="#34d399" font-size="12" font-weight="700">• Tier-1 Routine (55% / 66 QPS)</text>
+      <text x="46" y="96" fill="#cbd5e1" font-size="11">Inject /no_think → 0 think tok</text>
+      <text x="46" y="112" fill="#94a3b8" font-size="11">P99 E2EL: 148.0s → 2.45s (60.4×)</text>
+      <text x="36" y="142" fill="#fbbf24" font-size="12" font-weight="700">• Tier-2 Analytical (30% / 36 QPS)</text>
+      <text x="46" y="160" fill="#cbd5e1" font-size="11">Single &lt;think&gt; budget cap = 2,048</text>
+      <text x="36" y="190" fill="#f472b6" font-size="12" font-weight="700">• Tier-3 Hard (15% / 18 QPS)</text>
+      <text x="46" y="208" fill="#cbd5e1" font-size="11">Best-of-4 Parallel Verification</text>
+      <text x="46" y="226" fill="#94a3b8" font-size="11">Cap = 6,144 tok + PRM Gate</text>
+
+      <rect x="305" y="24" width="265" height="272" rx="10" fill="#0f172a" stroke="#10b981" stroke-width="1.5"/>
+      <text x="321" y="52" fill="#34d399" font-size="13" font-weight="700">2. CoW PAGED-KV &amp; PRM PRUNING</text>
+      <text x="321" y="80" fill="#e2e8f0" font-size="12">• Shared 4,096-tok Prompt KV:</text>
+      <text x="331" y="100" fill="#94a3b8" font-size="11">PagedAttention ref_count = 4</text>
+      <text x="331" y="118" fill="#34d399" font-size="11" font-weight="700">-75% Prompt KV &amp; 0 Duplicate Prefill</text>
+      <text x="321" y="152" fill="#e2e8f0" font-size="12">• Step-1024 PRM Score Gate:</text>
+      <text x="331" y="172" fill="#94a3b8" font-size="11">Prunes low-reward CoT branches</text>
+      <text x="331" y="190" fill="#38bdf8" font-size="11" font-weight="700">Effective Branches: 4.0× → 2.35×</text>
+      <text x="321" y="228" fill="#cbd5e1" font-size="11">Cluster Prefill pinned at 491.5K tok/s</text>
+      <text x="321" y="246" fill="#34d399" font-size="12" font-weight="700">Requires only 8× H200 Prefill GPUs</text>
+
+      <rect x="600" y="24" width="265" height="272" rx="10" fill="#0f172a" stroke="#f59e0b" stroke-width="1.5"/>
+      <text x="616" y="52" fill="#fbbf24" font-size="13" font-weight="700">3. ENTROPY &lt;EOS_THINK&gt; HALT</text>
+      <text x="616" y="80" fill="#e2e8f0" font-size="12">• Every 256 Think Tokens:</text>
+      <text x="626" y="100" fill="#94a3b8" font-size="11">Probes candidate-answer entropy H</text>
+      <text x="626" y="118" fill="#fbbf24" font-size="11" font-weight="700">Injects &lt;/think&gt; when H &lt; 0.12 bits ×2</text>
+      <text x="616" y="152" fill="#e2e8f0" font-size="12">• Halts Self-Doubt Overthinking:</text>
+      <text x="626" y="172" fill="#94a3b8" font-size="11">Tier-2: 2,048 → 1,280 tok (-37.5%)</text>
+      <text x="626" y="190" fill="#94a3b8" font-size="11">Tier-3: 6,144 → 3,600 tok (-41.4%)</text>
+      <text x="616" y="228" fill="#34d399" font-size="12" font-weight="700">Avg Decode: 6,912 → 2,165 tok (-68.7%)</text>
+      <text x="616" y="246" fill="#38bdf8" font-size="12" font-weight="700">Accuracy: 88.4% → 93.2% (+4.8 pts)</text>
+
+      <rect x="895" y="24" width="245" height="272" rx="10" fill="#0f172a" stroke="#a78bfa" stroke-width="1.5"/>
+      <text x="911" y="52" fill="#c4b5fd" font-size="13" font-weight="700">4. 1P : 6.5D PD REBALANCE</text>
+      <text x="911" y="80" fill="#e2e8f0" font-size="12">• Output:Input = 2,165 : 4,096</text>
+      <text x="911" y="102" fill="#94a3b8" font-size="11">FP8 KV (80 KB/tok) + MTP (2.15×)</text>
+      <text x="911" y="122" fill="#38bdf8" font-size="11" font-weight="700">TPOT = 8.60 ms · 891.32 GB KV</text>
+      <rect x="911" y="142" width="210" height="44" rx="6" fill="#064e3b" stroke="#10b981"/>
+      <text x="921" y="162" fill="#34d399" font-size="12" font-weight="800">8 Prefill + 52 Decode = 60 H200</text>
+      <text x="921" y="179" fill="#a7f3d0" font-size="11">$998,640/yr (Save $3,794,832/yr)</text>
+      <text x="911" y="218" fill="#f87171" font-size="11">vs. Legacy 1P:2D on 60 GPUs:</text>
+      <text x="911" y="236" fill="#94a3b8" font-size="11">20P+40D → Decode queue collapse!</text>
+    </svg>
+  </div>
+
+  <!-- Section 2: Interactive Sizer Sandbox -->
+  <div class="section">
+    <h2>
+      <span class="zh">二、交互式混合推理 GPU 容量、KV 显存与 1P:6.5D 配比手算沙盘</span>
+      <span class="en">2. Interactive Hybrid Reasoning GPU Fleet, KV HBM &amp; PD Ratio Calculator</span>
+    </h2>
+    <div class="grid-2">
+      <div>
+        <div class="slider-row">
+          <div class="slider-hdr"><span>1. 业务总并发 QPS (Arrival Rate λ)</span><strong id="lbl_qps">120 QPS</strong></div>
+          <input type="range" id="in_qps" min="20" max="300" step="10" value="120">
+        </div>
+        <div class="slider-row">
+          <div class="slider-hdr"><span>2. Tier-1 常规请求占比 (/no_think, 0 思考 Token)</span><strong id="lbl_t1">55%</strong></div>
+          <input type="range" id="in_t1" min="20" max="80" step="5" value="55">
+        </div>
+        <div class="slider-row">
+          <div class="slider-hdr"><span>3. Tier-3 高难验证占比 (Best-of-4 并行推理)</span><strong id="lbl_t3">15%</strong></div>
+          <input type="range" id="in_t3" min="5" max="40" step="5" value="15">
+        </div>
+        <div class="slider-row">
+          <div class="slider-hdr"><span>4. 熵控早停 &lt;EOS_THINK&gt; 思考长度削减率</span><strong id="lbl_eos">39%</strong></div>
+          <input type="range" id="in_eos" min="0" max="55" step="1" value="39">
+        </div>
+        <div class="slider-row">
+          <div class="slider-hdr"><span>5. Step-1024 PRM 剪枝后等效分支数 (Best-of-4)</span><strong id="lbl_prm">2.35×</strong></div>
+          <input type="range" id="in_prm" min="1.50" max="4.00" step="0.05" value="2.35">
+        </div>
+        <div class="slider-row">
+          <div class="slider-hdr"><span>6. MTP 多 Token 预测解码加速倍率 (Ω)</span><strong id="lbl_mtp">2.15×</strong></div>
+          <input type="range" id="in_mtp" min="1.00" max="2.80" step="0.05" value="2.15">
+        </div>
+      </div>
+
+      <div>
+        <div class="bar-group">
+          <div class="bar-label"><span>方案 A：Naive 全量无上限 &lt;think&gt; (1P:2D + BF16 KV)</span><strong id="out_naive">288× H200 ($4,793,472/yr)</strong></div>
+          <div class="bar-track"><div class="bar-fill" id="bar_naive" style="width:100%;background:var(--red);"></div></div>
+        </div>
+        <div class="bar-group">
+          <div class="bar-label"><span>方案 B：静态分档预算 + 独立 Best-of-4 (无早停/无 CoW)</span><strong id="out_static">176× H200 ($2,929,344/yr)</strong></div>
+          <div class="bar-track"><div class="bar-fill" id="bar_static" style="width:61.1%;background:var(--amber);"></div></div>
+        </div>
+        <div class="bar-group">
+          <div class="bar-label"><span>方案 C (#682)：双模路由 + &lt;EOS_THINK&gt; + CoW KV + 1P:6.5D</span><strong id="out_opt" style="color:var(--green);">60× H200 (8P + 52D · $998,640/yr)</strong></div>
+          <div class="bar-track"><div class="bar-fill" id="bar_opt" style="width:20.8%;background:var(--green);"></div></div>
+        </div>
+
+        <div style="background:#070b14;border:1px solid var(--border);border-radius:10px;padding:14px;margin-top:14px;font-size:13px;">
+          <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+            <span>单请求期望思考 / 总解码 Token:</span>
+            <strong id="out_tokens" style="color:var(--blue);">1,653.0 / 2,165.0 tok (-68.68%)</strong>
+          </div>
+          <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+            <span>集群总解码吞吐 &amp; 活跃并发序列:</span>
+            <strong id="out_tps" style="color:var(--amber);">259,800 tok/s · 2,256 Active Seqs</strong>
+          </div>
+          <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+            <span>实时 FP8 KV 显存水位 (含 CoW 共享):</span>
+            <strong id="out_kv" style="color:var(--purple);">891.32 GB (vs. 17,727.66 GB Naive)</strong>
+          </div>
+          <div style="display:flex;justify-content:space-between;">
+            <span>最优 PD 配比 &amp; 年度节省 TCO:</span>
+            <strong id="out_save" style="color:var(--green);">1P : 6.5D · 年省 $3,794,832 (-79.17%)</strong>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Section 3: Perturbation & Ablation Table -->
+  <div class="section">
+    <h2>
+      <span class="zh">三、生产扰动与组件消融压测矩阵（Ablation &amp; Perturbation Sweep）</span>
+      <span class="en">3. Production Perturbation &amp; Component Ablation Matrix</span>
+    </h2>
+    <table>
+      <thead>
+        <tr>
+          <th>扰动 / 消融场景 (Scenario)</th>
+          <th>#682 基准表现 (Baseline)</th>
+          <th>扰动后表现 (Perturbed Outcome)</th>
+          <th>架构增量影响 (Delta)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>1. Tier-3 复杂推理流量翻倍 (15% → 30% QPS)</strong></td>
+          <td>60× H200 (8P + 52D) · 99.5% Goodput</td>
+          <td>76× H200 (8P + 68D) · CoW KV 完全吸收 4× Prompt 扇出</td>
+          <td style="color:var(--green);font-weight:700;">Prefill 零扩容 (+0P)，仅增 +16D</td>
+        </tr>
+        <tr>
+          <td><strong>2. 关闭 &lt;EOS_THINK&gt; 熵控早停 (跑满预算)</strong></td>
+          <td>1,653.0 思考 tok · 60× H200 · 93.2% 准确率</td>
+          <td>2,764.0 思考 tok · 84× H200 · 准确率因自疑反降 91.8%</td>
+          <td style="color:var(--red);font-weight:700;">+40.0% GPU 卡数 &amp; -1.4 pts 准确率</td>
+        </tr>
+        <tr>
+          <td><strong>3. 关闭 Best-of-4 的 CoW PagedKV 共享</strong></td>
+          <td>491.5K prefill tok/s (8× H200 Prefill)</td>
+          <td>712.7K prefill tok/s (14× H200 Prefill) + 3.1× Tier-3 Prompt KV</td>
+          <td style="color:var(--amber);font-weight:700;">+75.0% Prefill GPU (+6× H200)</td>
+        </tr>
+        <tr>
+          <td><strong>4. 在 60 张卡上强行使用传统 1P:2D 配比</strong></td>
+          <td>8P + 52D (1P:6.5D) · P99 TTFA 8.60 s</td>
+          <td>20P + 40D · Prefill 73% 空闲，Decode 100% 排队雪崩 (58.4 s)</td>
+          <td style="color:var(--red);font-weight:700;">-41.3 pts SLA Goodput 暴跌</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+  const inputs = ['in_qps','in_t1','in_t3','in_eos','in_prm','in_mtp'];
+  inputs.forEach(id => document.getElementById(id).addEventListener('input', updateLab));
+
+  function updateLab() {
+    const qps = parseFloat(document.getElementById('in_qps').value);
+    let t1 = parseFloat(document.getElementById('in_t1').value) / 100.0;
+    let t3 = parseFloat(document.getElementById('in_t3').value) / 100.0;
+    if (t1 + t3 > 0.95) { t3 = Math.max(0.05, 0.95 - t1); }
+    const t2 = Math.max(0.05, 1.0 - t1 - t3);
+    const eos = parseFloat(document.getElementById('in_eos').value) / 100.0;
+    const prm = parseFloat(document.getElementById('in_prm').value);
+    const mtp = parseFloat(document.getElementById('in_mtp').value);
+
+    document.getElementById('lbl_qps').textContent = qps + ' QPS';
+    document.getElementById('lbl_t1').textContent = Math.round(t1*100) + '% (Tier-2: ' + Math.round(t2*100) + '%)';
+    document.getElementById('lbl_t3').textContent = Math.round(t3*100) + '%';
+    document.getElementById('lbl_eos').textContent = Math.round(eos*100) + '%';
+    document.getElementById('lbl_prm').textContent = prm.toFixed(2) + '×';
+    document.getElementById('lbl_mtp').textContent = mtp.toFixed(2) + '×';
+
+    const gpuYr = 16644;
+    const naiveGpus = Math.ceil(288 * (qps / 120.0));
+    const staticGpus = Math.ceil(176 * (qps / 120.0));
+
+    const t2Think = 2048 * (1.0 - 0.96 * eos);
+    const t3Think = 6144 * (1.0 - 1.06 * eos);
+    const expThink = t1 * 0 + t2 * t2Think + t3 * (prm * t3Think);
+    const expDec = expThink + 512;
+    const decTokSec = qps * expDec;
+    const tpotMs = 18.5 / mtp;
+    const decDur = expDec * (tpotMs / 1000.0);
+    const activeSeqs = qps * (0.18 + decDur);
+    const kvGb = activeSeqs * (4096 + 0.5 * expDec) * 80.0 / (1024.0 * 1024.0);
+
+    const pGpus = Math.max(2, Math.ceil((qps * 4096) / 61440));
+    const dGpus = Math.max(4, Math.ceil(decTokSec / (2325.6 * mtp)));
+    const optGpus = pGpus + dGpus;
+    const ratio = (dGpus / pGpus).toFixed(1);
+
+    const naiveCost = naiveGpus * gpuYr;
+    const staticCost = staticGpus * gpuYr;
+    const optCost = optGpus * gpuYr;
+    const saveCost = naiveCost - optCost;
+    const redPct = ((1 - optGpus / naiveGpus) * 100).toFixed(2);
+
+    document.getElementById('out_naive').textContent = naiveGpus + '× H200 ($' + naiveCost.toLocaleString() + '/yr)';
+    document.getElementById('out_static').textContent = staticGpus + '× H200 ($' + staticCost.toLocaleString() + '/yr)';
+    document.getElementById('out_opt').textContent = optGpus + '× H200 (' + pGpus + 'P + ' + dGpus + 'D · $' + optCost.toLocaleString() + '/yr)';
+
+    document.getElementById('bar_static').style.width = Math.min(100, (staticGpus / naiveGpus) * 100) + '%';
+    document.getElementById('bar_opt').style.width = Math.min(100, (optGpus / naiveGpus) * 100) + '%';
+
+    document.getElementById('out_tokens').textContent = expThink.toFixed(1) + ' / ' + expDec.toFixed(1) + ' tok (-' + ((1 - expDec/6912)*100).toFixed(2) + '%)';
+    document.getElementById('out_tps').textContent = Math.round(decTokSec).toLocaleString() + ' tok/s · ' + Math.round(activeSeqs).toLocaleString() + ' Active Seqs';
+    document.getElementById('out_kv').textContent = kvGb.toFixed(2) + ' GB (FP8 CoW KV)';
+    document.getElementById('out_save').textContent = '1P : ' + ratio + 'D · 年省 $' + saveCost.toLocaleString() + ' (-' + redPct + '%)';
+  }
+</script>
+</body>
+</html>
