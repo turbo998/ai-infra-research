@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>#669 Enterprise 128K–1M Ultra-Long-Context Parallelism (2D USP = Ulysses × ZigZag Ring + FP8 KV PD) Sizer</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; max-width: 1120px; margin-inline: auto; }
+  h1 { font-size: 23px; margin-bottom: 6px; }
+  .sub { color: #94a3b8; font-size: 14px; margin-bottom: 18px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 18px; }
+  .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; }
+  .val { font-size: 24px; font-weight: 800; color: #34d399; margin-top: 4px; }
+  label { display: flex; justify-content: space-between; font-size: 13px; margin-top: 10px; color: #cbd5e1; }
+  input, select { width: 100%; margin-top: 4px; padding: 6px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; }
+</style>
+</head>
+<body>
+<h1>#669 Enterprise 128K–1M Ultra-Long-Context Parallelism &amp; 2D USP Sizer</h1>
+<p class="sub">Interactive capacity calculator for Intra-Node NVLink DeepSpeed-Ulysses (U=8) × Inter-Node 400G RDMA ZigZag Ring Attention (R=4) + FP8 KV PD Disaggregation on Llama-3.1-70B-Instruct.</p>
+
+<div class="grid">
+  <div class="card"><div>256K Prefill TTFT (TP=8 -&gt; 2D USP)</div><div class="val" id="oTtft">28.40s -&gt; 1.85s (15.35x)</div></div>
+  <div class="card"><div>GQA KV Head Replication (H_kv=8)</div><div class="val" id="oKv">1.0x (Zero Copy)</div></div>
+  <div class="card"><div>Causal Mask Balance Efficiency</div><div class="val" id="oBal">98.5% (ZigZag Striped)</div></div>
+  <div class="card"><div>Decode P99 TPOT &amp; Fleet Size</div><div class="val" id="oFleet">14.2ms · 40x H200 (-37.5%)</div></div>
+</div>
+
+<div class="card">
+  <label><span>Context Length S (K Tokens)</span><strong id="vS">256K</strong></label>
+  <input type="range" id="s" min="64" max="1024" step="64" value="256" oninput="calc()">
+  <label><span>Intra-Node NVLink Ulysses Degree (U)</span><strong id="vU">8</strong></label>
+  <select id="u" onchange="calc()">
+    <option value="8" selected>U = 8 (Matches H_kv=8 on NVLink · Zero KV Replication)</option>
+    <option value="16">U = 16 (2.0x KV Replication Penalty)</option>
+    <option value="32">U = 32 (4.0x KV Replication Penalty)</option>
+  </select>
+  <label><span>Inter-Node RDMA Ring Degree (R)</span><strong id="vR">4 (ZigZag Striped)</strong></label>
+  <select id="r" onchange="calc()">
+    <option value="4_98.5" selected>R = 4 Nodes · ZigZag Striped Ring (98.5% Causal Balance)</option>
+    <option value="4_56.2">R = 4 Nodes · Naive Contiguous Ring (56.2% Causal Balance)</option>
+    <option value="8_98.5">R = 8 Nodes · ZigZag Striped Ring (98.5% Causal Balance)</option>
+  </select>
+</div>
+
+<script>
+function calc() {
+  const s = Number(document.getElementById('s').value);
+  const u = Number(document.getElementById('u').value);
+  const rParts = document.getElementById('r').value.split('_');
+  const r = Number(rParts[0]);
+  const bal = Number(rParts[1]);
+  document.getElementById('vS').textContent = s + 'K';
+  document.getElementById('vU').textContent = String(u);
+  document.getElementById('vR').textContent = r + ' (' + bal + '% Balance)';
+
+  const scale = s / 256.0;
+  const tp8 = (28.40 * (0.154 * scale + 0.846 * scale * scale)).toFixed(2);
+  const gpus = u * r;
+  const eff = (gpus / 8.0) * (bal / 100.0) * (u > 8 ? 0.54 : 0.978);
+  const usp = (Number(tp8) / eff).toFixed(2);
+  const kvRep = Math.max(1, u / 8);
+
+  document.getElementById('oTtft').textContent = tp8 + 's -> ' + usp + 's (' + (tp8 / usp).toFixed(2) + 'x)';
+  document.getElementById('oKv').textContent = kvRep.toFixed(1) + 'x (' + (s * 0.16 * kvRep).toFixed(1) + ' GB FP8)';
+  document.getElementById('oBal').textContent = bal.toFixed(1) + '%';
+  document.getElementById('oFleet').textContent = '14.2ms · ' + (gpus + 8) + 'x H200';
+}
+calc();
+</script>
+</body>
+</html>

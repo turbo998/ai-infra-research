@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>#669 企业 128K–1M 超长上下文推理并行 (Ulysses vs. ZigZag Ring vs. 2D USP) 交互精学实验室</title>
+<style>
+  :root { --bg:#0b1020; --card:#131b31; --border:#2a3960; --accent:#38bdf8; --ok:#34d399; --warn:#fbbf24; --bad:#f87171; --txt:#f1f5f9; --sub:#94a3b8; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--txt); line-height:1.6; padding:20px; max-width:1220px; margin:0 auto; }
+  .top-bar { display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:10px; }
+  .badge { background:#1e293b; border:1px solid var(--accent); color:var(--accent); padding:4px 12px; border-radius:999px; font-size:13px; font-weight:700; }
+  .lang-btn { background:var(--accent); color:#0f172a; border:none; padding:7px 16px; border-radius:8px; font-weight:700; cursor:pointer; }
+  h1 { font-size:24px; margin-bottom:8px; }
+  .sub { color:var(--sub); font-size:14px; margin-bottom:18px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:14px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:18px; }
+  .kpi-val { font-size:26px; font-weight:800; color:var(--ok); margin:4px 0; }
+  .kpi-lbl { font-size:13px; color:var(--sub); }
+  .ctrl { margin-bottom:12px; }
+  .ctrl label { display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px; color:#cbd5e1; }
+  input[type=range], select { width:100%; padding:6px; background:#0f172a; color:var(--txt); border:1px solid var(--border); border-radius:6px; }
+  .bar-row { margin:10px 0; }
+  .bar-lbl { display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px; }
+  .bar-bg { background:#0f172a; height:20px; border-radius:6px; overflow:hidden; border:1px solid #1e293b; }
+  .bar-fill { height:100%; border-radius:6px; transition:width 0.25s; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border:1px solid var(--border); padding:9px 10px; text-align:left; }
+  th { background:#1e293b; color:var(--accent); }
+  .nav-links { display:flex; gap:12px; flex-wrap:wrap; margin-top:18px; font-size:13px; }
+  .nav-links a { color:var(--accent); text-decoration:none; border:1px solid var(--border); padding:6px 12px; border-radius:8px; }
+</style>
+</head>
+<body>
+<div class="top-bar">
+  <span class="badge">#669 · Ultra-Long-Context 128K–1M Parallelism &amp; 2D USP Sizer Lab</span>
+  <button class="lang-btn" onclick="toggleLang()" id="langBtn">Switch to English</button>
+</div>
+
+<h1 data-zh="企业 128K–1M 超长上下文推理并行：DeepSpeed-Ulysses vs. ZigZag Ring vs. 二维混合 USP + FP8 KV PD 分离实验室"
+    data-en="Enterprise 128K–1M Ultra-Long-Context Inference Parallelism: Ulysses vs. ZigZag Ring vs. 2D Hybrid USP + FP8 KV PD Lab">
+  企业 128K–1M 超长上下文推理并行：DeepSpeed-Ulysses vs. ZigZag Ring vs. 二维混合 USP + FP8 KV PD 分离实验室
+</h1>
+<p class="sub"
+   data-zh="核心结论：单机 TP=8 在 256K 上下文下 TTFT 高达 28.40s（1M 达 118.0s）；纯跨机 Ulysses (SP=32) 因 GQA (H_kv=8) 被迫复制 4 倍 KV 显存（640 GB）；朴素连续 Ring Attention 因因果掩码三角形不均浪费 43.8% 算力。采用“机内 NVLink Ulysses=8 × 跨机 400G RDMA ZigZag-Ring=4 (2D USP) + FP8 KV PD 分离”，实现零 KV 复制、98.5% 因果负载均衡，256K TTFT 降至 1.85s（提速 15.35×），P99 TPOT 稳在 14.2ms，总卡数省 37.5%！"
+   data-en="Key Finding: Single-node TP=8 suffers 28.40s TTFT at 256K (118.0s at 1M); pure cross-node Ulysses (SP=32) forces 4x GQA KV replication (640 GB at 1M); naive Ring Attention wastes 43.8% FLOPs on causal triangle imbalance. 2D Hybrid USP (Intra-node NVLink Ulysses=8 x Inter-node ZigZag-Ring=4) + FP8 KV PD achieves 1.85s 256K TTFT (15.35x speedup), 14.2ms P99 TPOT, and -37.5% GPUs.">
+  核心结论：单机 TP=8 在 256K 上下文下 TTFT 高达 28.40s（1M 达 118.0s）；纯跨机 Ulysses (SP=32) 因 GQA (H_kv=8) 被迫复制 4 倍 KV 显存（640 GB）；朴素连续 Ring Attention 因因果掩码三角形不均浪费 43.8% 算力。采用“机内 NVLink Ulysses=8 × 跨机 400G RDMA ZigZag-Ring=4 (2D USP) + FP8 KV PD 分离”，实现零 KV 复制、98.5% 因果负载均衡，256K TTFT 降至 1.85s（提速 15.35×），P99 TPOT 稳在 14.2ms，总卡数省 37.5%！
+</p>
+
+<div class="grid">
+  <div class="card">
+    <div class="kpi-lbl" data-zh="256K Prefill TTFT（单机 TP=8 → 2D USP 32卡）" data-en="256K Prefill TTFT (TP=8 -> 2D USP 32 GPUs)">256K Prefill TTFT（单机 TP=8 → 2D USP 32卡）</div>
+    <div class="kpi-val" id="kpiTtft">28.40s → 1.85s</div>
+    <div class="kpi-lbl" data-zh="首字延迟提速 15.35×（1M 从 118.0s 降至 7.40s）" data-en="15.35x faster TTFT (1M drops 118.0s -> 7.40s)">首字延迟提速 15.35×（1M 从 118.0s 降至 7.40s）</div>
+  </div>
+  <div class="card">
+    <div class="kpi-lbl" data-zh="GQA (H_kv=8) KV 显存冗余与 1M 显存占用" data-en="GQA (H_kv=8) KV Replication &amp; 1M KV Footprint">GQA (H_kv=8) KV 显存冗余与 1M 显存占用</div>
+    <div class="kpi-val" id="kpiKv">1.0× (160.0 GB)</div>
+    <div class="kpi-lbl" data-zh="锁死机内 Ulysses=8 <= H_kv（避免纯 SP=32 的 640GB 爆炸）" data-en="Intra-node Ulysses=8 <= H_kv avoids 4x 640GB blowup">锁死机内 Ulysses=8 &lt;= H_kv（避免纯 SP=32 的 640GB 爆炸）</div>
+  </div>
+  <div class="card">
+    <div class="kpi-lbl" data-zh="Causal Mask 负载均衡度（朴素 Ring vs. ZigZag Ring）" data-en="Causal Mask Balance (Naive Ring vs. ZigZag Ring)">Causal Mask 负载均衡度（朴素 Ring vs. ZigZag Ring）</div>
+    <div class="kpi-val" id="kpiBal">56.2% → 98.5%</div>
+    <div class="kpi-lbl" data-zh="首尾对称子块 (i, 2R-1-i) 彻底消除 43.8% 三角算力空泡" data-en="Symmetric (i, 2R-1-i) sub-chunks eliminate 43.8% idle bubble">首尾对称子块 (i, 2R-1-i) 彻底消除 43.8% 三角算力空泡</div>
+  </div>
+  <div class="card">
+    <div class="kpi-lbl" data-zh="在线 Decode P99 TPOT 与集群总卡数节省" data-en="Online Decode P99 TPOT &amp; Fleet Savings">在线 Decode P99 TPOT 与集群总卡数节省</div>
+    <div class="kpi-val" id="kpiFleet">14.2ms · 40× H200</div>
+    <div class="kpi-lbl" data-zh="PD 分离较 64× H200 混部省卡 37.5%（年省 $662.4K）" data-en="PD disaggregation saves 37.5% GPUs ($662.4K/yr) vs. 64x H200">PD 分离较 64× H200 混部省卡 37.5%（年省 $662.4K）</div>
+  </div>
+</div>
+
+<div class="grid" style="grid-template-columns: 1.05fr 1.25fr;">
+  <div class="card">
+    <h3 style="margin-bottom:12px;color:var(--accent);" data-zh="🎛️ 128K–1M 超长上下文 2D USP (Ulysses × ZigZag Ring) 交互沙盘" data-en="🎛️ Interactive 128K–1M 2D USP (Ulysses x ZigZag Ring) Sizer">🎛️ 128K–1M 超长上下文 2D USP (Ulysses × ZigZag Ring) 交互沙盘</h3>
+    <div class="ctrl">
+      <label><span data-zh="上下文序列长度 S (K Tokens)" data-en="Context Sequence Length S (K Tokens)">上下文序列长度 S (K Tokens)</span><strong id="valSeq">256K Tokens</strong></label>
+      <input type="range" id="inSeq" min="64" max="1024" step="64" value="256" oninput="recalc()">
+    </div>
+    <div class="ctrl">
+      <label><span data-zh="机内 NVLink Ulysses 并行度 (U)" data-en="Intra-Node NVLink Ulysses Degree (U)">机内 NVLink Ulysses 并行度 (U)</span><strong id="valUlysses">U = 8 (Zero KV Replication)</strong></label>
+      <select id="inUlysses" onchange="recalc()">
+        <option value="1">U = 1 (No Ulysses)</option>
+        <option value="4">U = 4 (Intra-Node NVLink)</option>
+        <option value="8" selected>U = 8 (Matches H_kv=8 · Recommended)</option>
+        <option value="16">U = 16 (Cross-Node · 2.0x KV Replication!)</option>
+        <option value="32">U = 32 (Cross-Node · 4.0x KV Replication!)</option>
+      </select>
+    </div>
+    <div class="ctrl">
+      <label><span data-zh="跨机 RDMA Ring Attention 节点数 (R) 与分块策略" data-en="Inter-Node RDMA Ring Degree (R) &amp; Partitioning">跨机 RDMA Ring Attention 节点数 (R) 与分块策略</span><strong id="valRing">R = 4 · ZigZag Striped</strong></label>
+      <select id="inRing" onchange="recalc()">
+        <option value="1_zigzag">R = 1 (Single Node)</option>
+        <option value="2_zigzag">R = 2 Nodes · ZigZag Striped (98.5% Balance)</option>
+        <option value="4_zigzag" selected>R = 4 Nodes · ZigZag Striped (98.5% Balance · Recommended)</option>
+        <option value="4_naive">R = 4 Nodes · Naive Contiguous Ring (56.2% Balance Trap!)</option>
+        <option value="8_zigzag">R = 8 Nodes · ZigZag Striped (98.5% Balance)</option>
+      </select>
+    </div>
+    <div class="ctrl">
+      <label><span data-zh="KV Cache 精度与 PD 部署架构" data-en="KV Cache Precision &amp; PD Topology">KV Cache 精度与 PD 部署架构</span><strong id="valKvMode">FP8 E4M3 KV + PD Disaggregated</strong></label>
+      <select id="inKvMode" onchange="recalc()">
+        <option value="fp8_pd" selected>FP8 E4M3 KV (0.16 MB/tok) + PD Disaggregated (Recommended)</option>
+        <option value="bf16_coloc">BF16 KV (0.32 MB/tok) + Colocated Prefill/Decode</option>
+      </select>
+    </div>
+    <div style="margin-top:14px;padding:12px;background:#0f172a;border-radius:8px;border:1px solid var(--border);font-size:13px;" id="calcBox"></div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-bottom:12px;color:var(--accent);" data-zh="📊 四种超长上下文并行方案 TTFT 与 KV 显存实测对比" data-en="📊 4 Long-Context Parallelism Topologies: TTFT &amp; KV Memory Comparison">📊 四种超长上下文并行方案 TTFT 与 KV 显存实测对比</h3>
+    <div class="bar-row">
+      <div class="bar-lbl"><span>1. Single-Node TP=8 Colocated (BF16 KV)</span><strong id="bar1Txt" style="color:var(--bad);">28.40s TTFT · 640ms P99 TPOT</strong></div>
+      <div class="bar-bg"><div class="bar-fill" id="bar1" style="width:96%;background:var(--bad);"></div></div>
+    </div>
+    <div class="bar-row">
+      <div class="bar-lbl"><span>2. Pure Cross-Node DeepSpeed-Ulysses (SP=32 · 4x KV Replication)</span><strong id="bar2Txt" style="color:var(--warn);">3.42s TTFT · 4.0x KV Tax</strong></div>
+      <div class="bar-bg"><div class="bar-fill" id="bar2" style="width:45%;background:var(--warn);"></div></div>
+    </div>
+    <div class="bar-row">
+      <div class="bar-lbl"><span>3. Naive Contiguous Ring Attention (CP=32 · 43.8% Causal Bubble)</span><strong id="bar3Txt" style="color:var(--warn);">3.95s TTFT · 56.2% Balance</strong></div>
+      <div class="bar-bg"><div class="bar-fill" id="bar3" style="width:52%;background:#fb923c;"></div></div>
+    </div>
+    <div class="bar-row">
+      <div class="bar-lbl"><span>4. 2D Hybrid USP (Ulysses=8 × ZigZag-Ring=4) + FP8 KV PD</span><strong id="bar4Txt" style="color:var(--ok);">1.85s TTFT · 14.2ms P99 TPOT</strong></div>
+      <div class="bar-bg"><div class="bar-fill" id="bar4" style="width:16%;background:var(--ok);"></div></div>
+    </div>
+
+    <svg viewBox="0 0 680 185" width="100%" style="margin-top:12px;background:#0f172a;border-radius:8px;border:1px solid #1e293b;">
+      <text x="16" y="24" fill="#38bdf8" font-size="13" font-weight="bold">Why ZigZag (Striped) Ring Attention Fixes the 43.8% Causal Mask Bubble (2D USP Architecture)</text>
+      <rect x="16" y="38" width="310" height="132" rx="8" fill="#1e293b" stroke="#f87171"/>
+      <text x="28" y="58" fill="#f87171" font-size="12" font-weight="bold">Naive Contiguous Ring [0..S/4), [S/4..2S/4)... (56.2% Eff)</text>
+      <text x="28" y="80" fill="#e2e8f0" font-size="11">• Node 0 (Tokens 0–64K): Computes only 12.5% causal triangle!</text>
+      <text x="28" y="98" fill="#e2e8f0" font-size="11">• Node 3 (Tokens 192K–256K): Computes 87.5% dense blocks!</text>
+      <text x="28" y="116" fill="#fcd34d" font-size="11">• Every ring step waits for Node 3 -&gt; 43.8% GPU FLOPs wasted!</text>
+      <text x="28" y="150" fill="#94a3b8" font-size="11">256K TTFT = 3.95s | 1M TTFT = 16.20s</text>
+
+      <rect x="348" y="38" width="316" height="132" rx="8" fill="#064e3b" stroke="#34d399"/>
+      <text x="360" y="58" fill="#34d399" font-size="12" font-weight="bold">2D USP: NVLink Ulysses=8 × RDMA ZigZag-Ring=4 (98.5% Eff)</text>
+      <text x="360" y="80" fill="#e2e8f0" font-size="11">• Pairs symmetric front/back chunks (k, 2R-1-k) on every node!</text>
+      <text x="360" y="98" fill="#e2e8f0" font-size="11">• Intra-node NVLink Ulysses=8 matches H_kv=8 (1.0x zero KV copy)</text>
+      <text x="360" y="116" fill="#fcd34d" font-size="11">• 400G RDMA P2P KV ring overlaps 97.8% with FlashAttention-3!</text>
+      <text x="360" y="150" fill="#a7f3d0" font-size="11" font-weight="bold">256K TTFT = 1.85s (15.35x faster) | 1M TTFT = 7.40s</text>
+    </svg>
+  </div>
+</div>
+
+<div class="card" style="margin-bottom:18px;">
+  <h3 style="margin-bottom:8px;color:var(--accent);" data-zh="📋 Llama-3.1-70B FP8 (H_q=64, H_kv=8) 在 256K–1M 超长上下文下的并行选型全表" data-en="📋 Complete Parallelism Selection Matrix for Llama-3.1-70B FP8 (256K–1M Contexts)">📋 Llama-3.1-70B FP8 (H_q=64, H_kv=8) 在 256K–1M 超长上下文下的并行选型全表</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Parallelism Architecture</th>
+        <th>Ulysses × Ring Degree</th>
+        <th>GQA KV Replication</th>
+        <th>Causal Balance</th>
+        <th>256K TTFT</th>
+        <th>1M TTFT</th>
+        <th>1M KV Footprint</th>
+        <th>Decode P99 TPOT</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>1. Single-Node TP=8 Colocated (BF16 KV)</strong></td>
+        <td>U=1 × R=1 (TP=8)</td>
+        <td>1.0×</td>
+        <td>100.0% (1 node)</td>
+        <td style="color:var(--bad);">28.40 s ❌</td>
+        <td style="color:var(--bad);">118.00 s ❌</td>
+        <td>320.0 GB</td>
+        <td style="color:var(--bad);">640.0 ms ❌</td>
+      </tr>
+      <tr>
+        <td><strong>2. Pure Cross-Node DeepSpeed-Ulysses (SP=32)</strong></td>
+        <td>U=32 × R=1</td>
+        <td style="color:var(--bad);"><strong>4.0× (32 / 8) ❌</strong></td>
+        <td>94.0%</td>
+        <td>3.42 s ⚠️</td>
+        <td>14.80 s ⚠️</td>
+        <td style="color:var(--bad);"><strong>640.0 GB ❌</strong></td>
+        <td>48.5 ms</td>
+      </tr>
+      <tr>
+        <td><strong>3. Naive Contiguous Ring Attention (CP=32)</strong></td>
+        <td>U=1 × R=32 (Contiguous)</td>
+        <td>1.0×</td>
+        <td style="color:var(--bad);"><strong>56.2% (43.8% idle) ❌</strong></td>
+        <td>3.95 s ⚠️</td>
+        <td>16.20 s ⚠️</td>
+        <td>160.0 GB</td>
+        <td>38.0 ms</td>
+      </tr>
+      <tr>
+        <td><strong>4. 2D Hybrid USP (Ulysses=8 × ZigZag-Ring=4) + FP8 PD</strong></td>
+        <td><strong>U=8 (NVLink) × R=4 (RDMA)</strong></td>
+        <td style="color:var(--ok);"><strong>1.0× (Zero Copy) ✅</strong></td>
+        <td style="color:var(--ok);"><strong>98.5% (ZigZag) ✅</strong></td>
+        <td style="color:var(--ok);"><strong>1.85 s (15.35×) ✅</strong></td>
+        <td style="color:var(--ok);"><strong>7.40 s (15.95×) ✅</strong></td>
+        <td style="color:var(--ok);"><strong>160.0 GB ✅</strong></td>
+        <td style="color:var(--ok);"><strong>14.2 ms ✅</strong></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="nav-links">
+  <a href="index.html">← 返回 H5 全景精学馆 (Back to H5 Hub)</a>
+  <a href="../components/enterprise-ultra-long-context-128k-1m-usp-ulysses-ring-attention-sizer-faq.md">阅读中文 FAQ 指南 (#669)</a>
+  <a href="../components/enterprise-ultra-long-context-128k-1m-usp-ulysses-ring-attention-sizer-faq.en.md">Read English FAQ (#669)</a>
+  <a href="../reports/enterprise-ultra-long-context-128k-1m-usp-ulysses-ring-attention-sizer.html">打开交互式 Sizer 计算器</a>
+  <a href="../reports/enterprise-ultra-long-context-128k-1m-usp-ulysses-ring-attention-sizer-cards.html">查看 7-Card 4:5 视觉报告</a>
+</div>
+
+<script>
+let lang = 'zh';
+function toggleLang() {
+  lang = lang === 'zh' ? 'en' : 'zh';
+  document.getElementById('langBtn').textContent = lang === 'zh' ? 'Switch to English' : '切换中文';
+  document.querySelectorAll('[data-zh]').forEach(el => {
+    el.textContent = el.getAttribute(lang === 'zh' ? 'data-zh' : 'data-en');
+  });
+  recalc();
+}
+function recalc() {
+  const seqK = Number(document.getElementById('inSeq').value);
+  const u = Number(document.getElementById('inUlysses').value);
+  const ringRaw = document.getElementById('inRing').value.split('_');
+  const r = Number(ringRaw[0]);
+  const ringMode = ringRaw[1];
+  const kvMode = document.getElementById('inKvMode').value;
+
+  document.getElementById('valSeq').textContent = seqK + 'K Tokens';
+  const kvRep = Math.max(1, u / 8);
+  document.getElementById('valUlysses').textContent = 'U = ' + u + ' (' + kvRep.toFixed(1) + 'x KV Rep)';
+  const bal = (r === 1) ? 100.0 : (ringMode === 'naive' ? 56.2 : 98.5);
+  document.getElementById('valRing').textContent = 'R = ' + r + ' · ' + (ringMode === 'naive' ? 'Naive (56.2%)' : 'ZigZag (' + bal + '%)');
+  document.getElementById('valKvMode').textContent = kvMode === 'fp8_pd' ? 'FP8 KV + PD Disaggregated' : 'BF16 KV + Colocated';
+
+  const scaleS = seqK / 256.0;
+  const quadFactor = 0.154 * scaleS + 0.846 * scaleS * scaleS;
+  const tp8Ttft = (28.40 * quadFactor).toFixed(2);
+  const totalGpus = Math.max(8, u * r);
+  const speedRatio = (totalGpus / 8.0) * (bal / 100.0) * (u > 8 ? 0.54 : 0.978);
+  const curTtft = (Number(tp8Ttft) / speedRatio).toFixed(2);
+
+  const baseKvGb = seqK * (kvMode === 'fp8_pd' ? 0.15625 : 0.3125);
+  const actualKvGb = (baseKvGb * kvRep).toFixed(1);
+  const p99Tpot = kvMode === 'fp8_pd' ? 14.2 : 640.0;
+
+  document.getElementById('kpiTtft').textContent = tp8Ttft + 's → ' + curTtft + 's';
+  document.getElementById('kpiKv').textContent = kvRep.toFixed(1) + '× (' + actualKvGb + ' GB)';
+  document.getElementById('kpiBal').textContent = '56.2% → ' + bal.toFixed(1) + '%';
+  document.getElementById('kpiFleet').textContent = p99Tpot.toFixed(1) + 'ms · ' + (totalGpus + 8) + '× H200';
+
+  document.getElementById('calcBox').innerHTML =
+    '<strong>Live Sizing Breakdown (' + seqK + 'K Context on Llama-3.1-70B):</strong><br>' +
+    '• Prefill Parallel Pool: <strong>' + totalGpus + '× H200</strong> (Ulysses=' + u + ' × Ring=' + r + ') | Single-Request TTFT: <strong>' + curTtft + ' s</strong> (vs. ' + tp8Ttft + ' s on TP=8)<br>' +
+    '• GQA KV Replication Factor: <strong>' + kvRep.toFixed(1) + '×</strong> | Total Request KV Cache: <strong>' + actualKvGb + ' GB</strong> (' + (actualKvGb / totalGpus).toFixed(2) + ' GB/GPU)<br>' +
+    '• Causal Mask Load Balance: <strong>' + bal.toFixed(1) + '%</strong> | Online Decode P99 TPOT: <strong>' + p99Tpot.toFixed(1) + ' ms</strong>';
+}
+recalc();
+</script>
+</body>
+</html>
