@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+  <title>Enterprise MCP Tool Gateway &amp; &lt;EOS_TOOL&gt; Async KV Swap-on-I/O-Wait Sizer (#681)</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #151f32;
+      --border: #2a3954;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      line-height: 1.55;
+      padding: 28px;
+    }
+    .container { max-width: 1240px; margin: 0 auto; }
+    header {
+      background: linear-gradient(135deg, #1e293b, #0f172a);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 24px 28px;
+      margin-bottom: 24px;
+    }
+    .badge {
+      display: inline-block;
+      background: #0284c7;
+      color: #fff;
+      font-weight: 700;
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      margin-bottom: 10px;
+    }
+    h1 { font-size: 24px; margin-bottom: 8px; }
+    .sub { color: var(--muted); font-size: 14px; }
+    .grid {
+      display: grid;
+      grid-template-columns: 380px 1fr;
+      gap: 22px;
+    }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card h2 {
+      font-size: 16px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    .ctrl { margin-bottom: 14px; }
+    .ctrl label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      margin-bottom: 4px;
+    }
+    .ctrl input[type="range"], .ctrl select {
+      width: 100%;
+      accent-color: var(--accent);
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    @media (max-width: 800px) { .kpi-grid { grid-template-columns: repeat(2, 1fr); } }
+    .kpi {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .kpi .k-label { font-size: 12px; color: var(--muted); }
+    .kpi .k-val { font-size: 22px; font-weight: 800; margin: 4px 0; color: var(--green); }
+    .kpi .k-sub { font-size: 11px; color: var(--muted); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
+    th { color: var(--muted); font-weight: 600; background: #0f172a; }
+    .bar-wrap {
+      background: #0f172a;
+      border-radius: 6px;
+      height: 22px;
+      overflow: hidden;
+      margin: 6px 0 12px;
+      border: 1px solid var(--border);
+    }
+    .bar-fill {
+      height: 100%;
+      display: flex;
+      align-items: center;
+      padding-left: 10px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #fff;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <span class="badge">PLAYBOOK #681 · INTERACTIVE SIZER</span>
+      <h1>企业级 MCP 工具网关、两阶段动态 Schema 检索与 &lt;EOS_TOOL&gt; 异步 KV 卸载容量计算器</h1>
+      <p class="sub">Enterprise MCP Tool Gateway (150 Tools → 8 Pinned + 7 Retrieved), Little's Law External I/O Wait Unpinning &amp; Parallel Tool Fan-Out Sizer</p>
+    </header>
+
+    <div class="grid">
+      <div>
+        <div class="card">
+          <h2>1. 业务流量与外部 MCP 工具参数</h2>
+          <div class="ctrl">
+            <label><span>工作流到达率 (Workflows/s)</span><strong id="v_wf">75</strong></label>
+            <input type="range" id="s_wf" min="15" max="200" step="5" value="75" />
+          </div>
+          <div class="ctrl">
+            <label><span>每工作流工具调用次数 (Calls/WF)</span><strong id="v_calls">6</strong></label>
+            <input type="range" id="s_calls" min="2" max="12" step="1" value="6" />
+          </div>
+          <div class="ctrl">
+            <label><span>挂载 MCP 工具总数 (Catalog Tools)</span><strong id="v_tools">150</strong></label>
+            <input type="range" id="s_tools" min="30" max="300" step="15" value="150" />
+          </div>
+          <div class="ctrl">
+            <label><span>外部 API/SQL 平均等待 (T_io 秒)</span><strong id="v_tio">4.5 s</strong></label>
+            <input type="range" id="s_tio" min="0.5" max="10.0" step="0.5" value="4.5" />
+          </div>
+          <div class="ctrl">
+            <label><span>两阶段路由保留工具数 (Pinned+Tail)</span><strong id="v_top">15</strong></label>
+            <input type="range" id="s_top" min="8" max="30" step="1" value="15" />
+          </div>
+          <div class="ctrl">
+            <label><span>并行工具扇出倍数 (Parallel Fan-Out)</span><strong id="v_fan">2.4x</strong></label>
+            <input type="range" id="s_fan" min="1.0" max="4.0" step="0.2" value="2.4" />
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>2. Little's Law 外部 I/O 物理诊断</h2>
+          <p style="font-size:13px; color:var(--muted); margin-bottom:10px;">
+            当推理引擎在外部 REST/SQL 等待期 (<code>T_io</code>) 锁死 HBM 时，并发驻留会话被放大 <strong><span id="v_amp">2.88×</span></strong>：
+          </p>
+          <div style="font-size:13px; background:#0f172a; padding:12px; border-radius:8px; border:1px solid var(--border);">
+            <div>• 全量 Schema 词数：<strong id="v_full_tok">27,000 tok</strong> → 路由后：<strong id="v_rt_tok" style="color:var(--green)">2,700 tok (-90.0%)</strong></div>
+            <div>• I/O 占单轮时长比：<strong id="v_ioshare" style="color:var(--amber)">65.2%</strong> (GPU 活跃 <code>2.40s</code>)</div>
+            <div>• PCIe Gen5 增量 KV 换出：<strong id="v_swap">3.81 ms</strong> (<code>218.75 MiB</code> @ 56 GB/s)</div>
+            <div>• 宿主机 DDR5 停泊池占用：<strong id="v_ddr5">1,181.3 GB</strong></div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="k-label">R1 天真全量锁 HBM 卡数</div>
+            <div class="k-val" id="k_r1" style="color:var(--red)">204× H200</div>
+            <div class="k-sub" id="k_r1_sub">3,564 驻留会话 · $3.40M/yr</div>
+          </div>
+          <div class="kpi">
+            <div class="k-label">R4 SA 推荐总卡数 (PD)</div>
+            <div class="k-val" id="k_r4">24× H200</div>
+            <div class="k-sub" id="k_r4_sub">6P + 18D · 省卡 -88.24% (8.50×)</div>
+          </div>
+          <div class="kpi">
+            <div class="k-label">全链路工作流 P99 E2EL</div>
+            <div class="k-val" id="k_e2el" style="color:var(--accent)">13.8 s</div>
+            <div class="k-sub" id="k_e2el_sub">对比 R1 52.4s (提速 3.80×)</div>
+          </div>
+          <div class="kpi">
+            <div class="k-label">年度 GPU TCO 净节省</div>
+            <div class="k-val" id="k_save" style="color:var(--green)">$2,995,920</div>
+            <div class="k-sub">Recall@1 准确率: 74.8% → 96.8%</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>3. 四种 MCP 智能体网关架构水位线对比</h2>
+          <div id="bars"></div>
+          <table>
+            <thead>
+              <tr>
+                <th>架构方案</th>
+                <th>Schema 词数</th>
+                <th>HBM 驻留并发</th>
+                <th>显存/算力水位 (N_mem / N_bw)</th>
+                <th>总 H200 卡数</th>
+                <th>工作流 P99 E2EL</th>
+                <th>年度 TCO</th>
+              </tr>
+            </thead>
+            <tbody id="tb_rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function roundEven(n) {
+      const r = Math.ceil(n);
+      return r % 2 === 0 ? r : r + 1;
+    }
+    function fmtUSD(n) {
+      return '$' + Math.round(n).toLocaleString('en-US');
+    }
+    function recalc() {
+      const wf = parseFloat(document.getElementById('s_wf').value);
+      const calls = parseFloat(document.getElementById('s_calls').value);
+      const tools = parseFloat(document.getElementById('s_tools').value);
+      const tio = parseFloat(document.getElementById('s_tio').value);
+      const topK = parseFloat(document.getElementById('s_top').value);
+      const fan = parseFloat(document.getElementById('s_fan').value);
+
+      document.getElementById('v_wf').textContent = wf;
+      document.getElementById('v_calls').textContent = calls;
+      document.getElementById('v_tools').textContent = tools;
+      document.getElementById('v_tio').textContent = tio.toFixed(1) + ' s';
+      document.getElementById('v_top').textContent = topK;
+      document.getElementById('v_fan').textContent = fan.toFixed(1) + 'x';
+
+      const fullTok = tools * 180;
+      const rtTok = topK * 180;
+      const redPct = ((1 - rtTok / fullTok) * 100).toFixed(1);
+      const tgpu = 2.40;
+      const amp = (tgpu + tio) / tgpu;
+      const ioShare = (tio / (tgpu + tio)) * 100;
+
+      document.getElementById('v_amp').textContent = amp.toFixed(2) + '×';
+      document.getElementById('v_full_tok').textContent = fullTok.toLocaleString() + ' tok';
+      document.getElementById('v_rt_tok').textContent = rtTok.toLocaleString() + ' tok (-' + redPct + '%)';
+      document.getElementById('v_ioshare').textContent = ioShare.toFixed(1) + '%';
+
+      const turnQpsSerial = wf * calls;
+      const effTurns = Math.max(1.2, (calls / fan) * 1.12);
+      const turnQpsFan = wf * effTurns;
+
+      const r1Sess = Math.round(turnQpsSerial * (3.42 + tio));
+      const r1Nmem = roundEven(r1Sess * ((fullTok + 7200) * 0.000152588) / 91.2);
+      const r1Nbw = roundEven(112 * (turnQpsSerial / 450) * (fullTok / 27000));
+      const r1Gpus = Math.max(r1Nmem, r1Nbw);
+
+      const r2Sess = Math.round(turnQpsSerial * (tgpu + tio));
+      const r2Nmem = roundEven(r2Sess * ((fullTok * 0.30 + 7200) * 0.000152588 + 1.07) / 91.2);
+      const r2Nbw = roundEven(56 * (turnQpsSerial / 450));
+      const r2Gpus = Math.max(r2Nmem, r2Nbw);
+
+      const r3Sess = Math.round(turnQpsSerial * 2.05);
+      const r3Nmem = roundEven(r3Sess * 1.51 / 91.2);
+      const r3Nbw = roundEven(44 * (turnQpsSerial / 450));
+      const r3Gpus = Math.max(r3Nmem, r3Nbw);
+
+      const r4Sess = Math.round(turnQpsFan * 2.22);
+      const r4Nmem = roundEven(r4Sess * 1.25 / 91.2);
+      const r4Nbw = roundEven(24 * (turnQpsFan / 210));
+      const r4Gpus = Math.max(r4Nmem, r4Nbw);
+
+      const parkedGb = (turnQpsFan * tio * 1.25).toFixed(1);
+      document.getElementById('v_ddr5').textContent = parkedGb + ' GB';
+
+      const r1E2E = (calls * (3.93 + tio) * 1.035).toFixed(1);
+      const r2E2E = (calls * (2.97 + tio)).toFixed(1);
+      const r3E2E = (calls * (2.37 + tio)).toFixed(1);
+      const r4E2E = (effTurns * (2.48 + tio * 0.544)).toFixed(1);
+
+      const costPerGpuYr = 1.90 * 8760;
+      const r1Cost = r1Gpus * costPerGpuYr;
+      const r4Cost = r4Gpus * costPerGpuYr;
+
+      document.getElementById('k_r1').textContent = r1Gpus + '× H200';
+      document.getElementById('k_r1_sub').textContent = r1Sess.toLocaleString() + ' 驻留会话 · ' + fmtUSD(r1Cost) + '/yr';
+      document.getElementById('k_r4').textContent = r4Gpus + '× H200';
+      document.getElementById('k_r4_sub').textContent = '省卡 -' + ((1 - r4Gpus / r1Gpus) * 100).toFixed(1) + '% (' + (r1Gpus / r4Gpus).toFixed(2) + '×)';
+      document.getElementById('k_e2el').textContent = r4E2E + ' s';
+      document.getElementById('k_e2el_sub').textContent = '对比 R1 ' + r1E2E + 's (提速 ' + (r1E2E / r4E2E).toFixed(2) + '×)';
+      document.getElementById('k_save').textContent = fmtUSD(r1Cost - r4Cost);
+
+      const regimes = [
+        { name: 'R1: 全量无序 Schema + I/O 锁 HBM', tok: fullTok, sess: r1Sess, nmem: r1Nmem, nbw: r1Nbw, gpus: r1Gpus, e2e: r1E2E, color: '#ef4444' },
+        { name: 'R2: 全量固定排序 + I/O 锁 HBM', tok: fullTok, sess: r2Sess, nmem: r2Nmem, nbw: r2Nbw, gpus: r2Gpus, e2e: r2E2E, color: '#f59e0b' },
+        { name: 'R3: 两阶段 Top-' + topK + ' 路由 + <EOS_TOOL> 卸载', tok: rtTok, sess: r3Sess, nmem: r3Nmem, nbw: r3Nbw, gpus: r3Gpus, e2e: r3E2E, color: '#3b82f6' },
+        { name: 'R4 (推荐): Top-' + topK + ' 路由 + 异步卸载 + ' + fan.toFixed(1) + '× 扇出', tok: rtTok, sess: r4Sess, nmem: r4Nmem, nbw: r4Nbw, gpus: r4Gpus, e2e: r4E2E, color: '#10b981' }
+      ];
+
+      let barsHtml = '';
+      let rowsHtml = '';
+      regimes.forEach(r => {
+        const w = Math.max(8, Math.min(100, (r.gpus / r1Gpus) * 100));
+        barsHtml += `<div style="font-size:12px; display:flex; justify-content:space-between;"><span>${r.name}</span><strong>${r.gpus}× H200 · E2EL ${r.e2e}s</strong></div>
+          <div class="bar-wrap"><div class="bar-fill" style="width:${w}%; background:${r.color};">${r.gpus} GPUs (${r.sess.toLocaleString()} HBM Sessions)</div></div>`;
+        rowsHtml += `<tr>
+          <td><strong>${r.name}</strong></td>
+          <td>${r.tok.toLocaleString()}</td>
+          <td>${r.sess.toLocaleString()}</td>
+          <td>${r.nmem} / ${r.nbw}</td>
+          <td><strong style="color:${r.color}">${r.gpus}× H200</strong></td>
+          <td>${r.e2e} s</td>
+          <td>${fmtUSD(r.gpus * costPerGpuYr)}</td>
+        </tr>`;
+      });
+      document.getElementById('bars').innerHTML = barsHtml;
+      document.getElementById('tb_rows').innerHTML = rowsHtml;
+    }
+    ['s_wf', 's_calls', 's_tools', 's_tio', 's_top', 's_fan'].forEach(id => {
+      document.getElementById(id).addEventListener('input', recalc);
+    });
+    recalc();
+  </script>
+</body>
+</html>

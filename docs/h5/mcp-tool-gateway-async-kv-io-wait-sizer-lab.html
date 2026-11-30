@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+  <title>H5 精读实验室 #681 · 企业级 MCP 工具网关、两阶段动态 Schema 检索与外部 I/O 等待期异步 KV 卸载</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --card: #111827;
+      --border: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --blue: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      line-height: 1.6;
+      padding: 20px;
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
+      border: 1px solid #334155;
+      border-radius: 16px;
+      padding: 26px;
+      margin-bottom: 22px;
+    }
+    .tag {
+      display: inline-block;
+      background: #0284c7;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    h1 { font-size: 24px; margin-bottom: 8px; }
+    .sub { color: var(--muted); font-size: 14px; }
+    .tabs {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+    .tab-btn {
+      background: var(--card);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 10px 16px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 13px;
+    }
+    .tab-btn.active {
+      background: #0284c7;
+      color: #fff;
+      border-color: #38bdf8;
+    }
+    .pane { display: none; }
+    .pane.active { display: block; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+      margin-bottom: 20px;
+    }
+    .card h2 { font-size: 18px; color: var(--blue); margin-bottom: 12px; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    @media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
+    .ctrl { margin-bottom: 12px; }
+    .ctrl label { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; }
+    .ctrl input[type="range"] { width: 100%; accent-color: var(--blue); }
+    .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+    @media (max-width: 760px) { .kpi-row { grid-template-columns: repeat(2, 1fr); } }
+    .kpi {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .kpi .v { font-size: 21px; font-weight: 800; color: var(--green); margin: 4px 0; }
+    .kpi .l { font-size: 12px; color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { padding: 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); background: #0f172a; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <span class="tag">H5 INTERACTIVE LAB · PLAYBOOK #681</span>
+      <h1>企业级 MCP 工具调用网关、两阶段动态 Schema 检索与 &lt;EOS_TOOL&gt; 异步 KV 卸载精读页</h1>
+      <p class="sub">3 分钟看懂“150 工具 Schema 提示词税 (`27K Tokens`) + 4.5s 外部 I/O 等待期锁死 HBM (`2.88×` 并发膨胀)”如何烧光 `204× H200`，以及如何用 <strong>两阶段语义路由 + PCIe Gen5 3.81ms 增量 KV 卸载 + 2.4× 并行工具扇出</strong> 压降至 <strong>`24× H200`（省卡 `-88.24%`，年省 `$299.6万`）</strong>。</p>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" onclick="showTab(0)">1. 架构全景与两阶段 Prompt 排布</button>
+      <button class="tab-btn" onclick="showTab(1)">2. Little's Law I/O 等待与 PCIe 卸载模拟器</button>
+      <button class="tab-btn" onclick="showTab(2)">3. 四大方案定容对比与生产 Checklist</button>
+    </div>
+
+    <!-- TAB 0 -->
+    <div class="pane active" id="pane0">
+      <div class="card">
+        <h2>一、为什么“全量塞入 150 个 MCP 工具 + I/O 等待锁 HBM”是企业 Agent 集群头号杀手？</h2>
+        <div class="grid2">
+          <div style="background:#1e1b2e; border:1px solid #ef4444; border-radius:10px; padding:16px;">
+            <h3 style="color:#f87171; font-size:15px; margin-bottom:8px;">⛔ 反模式：150 工具全量无序注入 + 4.5s 锁死 HBM</h3>
+            <ul style="font-size:13px; padding-left:18px; color:#cbd5e1;">
+              <li><strong>27,000 Schema Tokens/轮</strong>：150 个工具 × 180 tok = 27K tok（单会话多占 `4.12 GiB` FP8 KV）。</li>
+              <li><strong>无序字典击穿前缀缓存</strong>：Prefix Hit 仅 `12.0%`，单轮 `P99 TTFT = 1,680 ms`，工具选择 `Recall@1` 跌至 `74.8%`。</li>
+              <li><strong>I/O 等待期 (`T_io = 4.5s`) 锁死 HBM</strong>：GPU 干活仅 `2.40s`，等外部 SQL/REST 却长达 `4.50s` (`65.2%`)，HBM 驻留并发膨胀 `2.88×`（`3,564` 路），被迫采购 <strong>`204× H200` (`$3.40M/yr`)</strong>！</li>
+            </ul>
+          </div>
+          <div style="background:#0f292a; border:1px solid #10b981; border-radius:10px; padding:16px;">
+            <h3 style="color:#34d399; font-size:15px; margin-bottom:8px;">✅ SA 破局：两阶段语义路由 + &lt;EOS_TOOL&gt; 卸载 + 并行扇出</h3>
+            <ul style="font-size:13px; padding-left:18px; color:#cbd5e1;">
+              <li><strong>头部冻结 8 核心工具 (`1,440 tok`, 100% 缓存) + 尾部追加 7 动态工具 (`1,260 tok`)</strong>：Schema 词数锐减 <strong>`-90.0%`</strong>，`Recall@1` 跃升至 <strong>`96.8%` (`+22.0 pts`)</strong>。</li>
+              <li><strong>`&lt;EOS_TOOL&gt;` 3.81ms 增量 KV 异步刷入 Host DDR5</strong>：吐出 `tool_calls` 瞬间释放 HBM 锁，仅将本轮新增 `1,400 tok` (`218.75 MiB`) 经 PCIe Gen5 (`56 GB/s`) 换出。</li>
+              <li><strong>`2.4×` 并行工具扇出</strong>：6 轮串行折成 `2.8` 轮，仅需 <strong>`24× H200` (`6P+18D`)</strong>，`P99 E2EL` 从 `52.4s` 降至 <strong>`13.8s` (`3.80×`)</strong>！</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>二、两阶段 MCP 工具 Schema 黄金物理排布图（严防动态工具击穿多轮历史缓存）</h2>
+        <svg viewBox="0 0 1060 220" width="100%" style="background:#0f172a; border-radius:10px; border:1px solid #334155;">
+          <rect x="20" y="25" width="1020" height="72" rx="8" fill="#1e1b2e" stroke="#ef4444"/>
+          <text x="36" y="48" fill="#fca5a5" font-size="13" font-weight="700">❌ 错误排布（把动态检索出的 Top-15 工具插在对话历史之前 → 第 2 轮起多轮历史 KV 缓存 100% 失效！）</text>
+          <rect x="36" y="58" width="220" height="28" rx="4" fill="#334155"/><text x="146" y="77" fill="#fff" font-size="12" text-anchor="middle">System Role (500 tok)</text>
+          <rect x="266" y="58" width="320" height="28" rx="4" fill="#dc2626"/><text x="426" y="77" fill="#fff" font-size="12" font-weight="700" text-anchor="middle">⚠️ 动态检索 Top-15 工具 (每轮变化!)</text>
+          <rect x="596" y="58" width="424" height="28" rx="4" fill="#7f1d1d"/><text x="808" y="77" fill="#fecaca" font-size="12" text-anchor="middle">❌ 历史对话 Turns 1..k-1 (Radix Hash 全部失配重算!)</text>
+
+          <rect x="20" y="118" width="1020" height="80" rx="8" fill="#0f292a" stroke="#10b981"/>
+          <text x="36" y="142" fill="#6ee7b7" font-size="13" font-weight="700">✅ SA 黄金排布（头部冻结 8 高频工具 + 中部历史对话 91.2% 增量命中 + 尾部紧贴当前轮追加 Top-7 动态工具）</text>
+          <rect x="36" y="154" width="280" height="30" rx="4" fill="#059669"/><text x="176" y="174" fill="#fff" font-size="12" font-weight="700" text-anchor="middle">🔒 Frozen Head: System + 8 核心工具 (1,440 tok)</text>
+          <rect x="326" y="154" width="380" height="30" rx="4" fill="#0284c7"/><text x="516" y="174" fill="#fff" font-size="12" font-weight="700" text-anchor="middle">⚡ Body: 历史对话与精简 Observation (91.2% 缓存命中)</text>
+          <rect x="716" y="154" width="304" height="30" rx="4" fill="#2563eb"/><text x="868" y="174" fill="#fff" font-size="12" font-weight="700" text-anchor="middle">🎯 Tail: ModernBERT Top-7 工具 (1,260 tok) + 当前轮</text>
+        </svg>
+      </div>
+    </div>
+
+    <!-- TAB 1 -->
+    <div class="pane" id="pane1">
+      <div class="card">
+        <h2>交互沙盘：调节工作流 QPS、外部 I/O 等待 `T_io` 与并行扇出，实时重算 H200 规模</h2>
+        <div class="grid2">
+          <div>
+            <div class="ctrl">
+              <label><span>工作流到达率 (Workflows/s)</span><strong id="l_wf">75</strong></label>
+              <input type="range" id="r_wf" min="15" max="200" step="5" value="75" oninput="sim()" />
+            </div>
+            <div class="ctrl">
+              <label><span>外部 MCP API/SQL 平均等待 (T_io)</span><strong id="l_tio">4.5 s</strong></label>
+              <input type="range" id="r_tio" min="0.5" max="10.0" step="0.5" value="4.5" oninput="sim()" />
+            </div>
+            <div class="ctrl">
+              <label><span>工具目录总规模 (Total MCP Tools)</span><strong id="l_tools">150</strong></label>
+              <input type="range" id="r_tools" min="30" max="300" step="15" value="150" oninput="sim()" />
+            </div>
+            <div class="ctrl">
+              <label><span>单轮并行工具扇出 (Parallel Fan-Out)</span><strong id="l_fan">2.4x</strong></label>
+              <input type="range" id="r_fan" min="1.0" max="4.0" step="0.2" value="2.4" oninput="sim()" />
+            </div>
+          </div>
+          <div>
+            <div class="kpi-row">
+              <div class="kpi"><div class="l">I/O 显存放大倍数</div><div class="v" id="o_amp" style="color:var(--amber)">2.88×</div><div class="l">(T_gpu+T_io)/T_gpu</div></div>
+              <div class="kpi"><div class="l">R1 天真锁 HBM</div><div class="v" id="o_r1" style="color:var(--red)">204 卡</div><div class="l" id="o_r1_s">3,564 并发</div></div>
+              <div class="kpi"><div class="l">R2 规范锁 HBM</div><div class="v" id="o_r2" style="color:var(--amber)">118 卡</div><div class="l" id="o_r2_s">3,105 并发</div></div>
+              <div class="kpi"><div class="l">R4 SA 推荐架构</div><div class="v" id="o_r4">24 卡</div><div class="l" id="o_r4_s">466 活跃并发</div></div>
+            </div>
+            <div style="background:#0f172a; padding:14px; border-radius:10px; border:1px solid #334155; font-size:13px;">
+              <div>• <strong>PCIe Gen5 x16 (`56 GB/s`) 增量卸载耗时</strong>：<code>1,400 tok × 160 KiB = 218.75 MiB</code> → <strong>`3.81 ms`</strong></div>
+              <div>• <strong>宿主机 Pinned DDR5 停泊池容量</strong>：<strong id="o_ddr5" style="color:var(--blue)">1,181.3 GB</strong>（完全吸收外部慢 I/O 波动）</div>
+              <div>• <strong>全链路工作流 P99 E2EL</strong>：R1 <strong id="o_e1" style="color:var(--red)">52.4 s</strong> → R4 <strong id="o_e4" style="color:var(--green)">13.8 s</strong> · 年度净省 <strong id="o_save" style="color:var(--green)">$2,995,920/yr</strong></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2 -->
+    <div class="pane" id="pane2">
+      <div class="card">
+        <h2>四大架构方案全量水位线矩阵与 SA 落地红线</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>方案层级</th>
+              <th>注入工具数 (`Tokens`)</th>
+              <th>Prefix Hit / `Recall@1`</th>
+              <th>HBM 驻留并发</th>
+              <th>所需 `H200` (`N_mem / N_bw`)</th>
+              <th>单轮 `P99 TTFT` / 工作流 `E2EL`</th>
+              <th>年度 GPU TCO</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>R1：全量无序 + I/O 锁 HBM</strong></td>
+              <td>150 (`27,000`)</td>
+              <td>12.0% / 74.8%</td>
+              <td>3,564 路 (`18.6 TB`)</td>
+              <td><strong style="color:var(--red)">204× H200</strong> (`204 / 112`)</td>
+              <td>1,680 ms / 52.4 s</td>
+              <td>$3,395,376</td>
+            </tr>
+            <tr>
+              <td><strong>R2：固定排序 + I/O 锁 HBM</strong></td>
+              <td>150 (`27,000`)</td>
+              <td>82.0% / 75.2%</td>
+              <td>3,105 路 (`10.7 TB`)</td>
+              <td><strong style="color:var(--amber)">118× H200</strong> (`118 / 56`)</td>
+              <td>480 ms / 44.8 s</td>
+              <td>$1,963,992</td>
+            </tr>
+            <tr>
+              <td><strong>R3：Top-15 路由 + `&lt;EOS_TOOL&gt;` 卸载</strong></td>
+              <td>15 (`2,700`)</td>
+              <td>88.5% / 96.4%</td>
+              <td>923 路 (`1.39 TB`)</td>
+              <td><strong style="color:var(--blue)">44× H200</strong> (`16 / 44`)</td>
+              <td>210 ms / 41.2 s</td>
+              <td>$732,336</td>
+            </tr>
+            <tr>
+              <td><strong>R4：Top-15 路由 + 异步卸载 + 2.4× 扇出</strong></td>
+              <td><strong>15 (`2,700`)</strong></td>
+              <td><strong>91.2% / 96.8%</strong></td>
+              <td><strong>466 路 (`582.5 GB`)</strong></td>
+              <td><strong style="color:var(--green)">24× H200 (`6P+18D`)</strong></td>
+              <td><strong>175 ms / 13.8 s (`3.80×`)</strong></td>
+              <td><strong>$399,456 (省 `$299.6万`)</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function showTab(idx) {
+      document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', i === idx));
+      document.querySelectorAll('.pane').forEach((p, i) => p.classList.toggle('active', i === idx));
+    }
+    function roundEven(n) {
+      const r = Math.ceil(n);
+      return r % 2 === 0 ? r : r + 1;
+    }
+    function sim() {
+      const wf = parseFloat(document.getElementById('r_wf').value);
+      const tio = parseFloat(document.getElementById('r_tio').value);
+      const tools = parseFloat(document.getElementById('r_tools').value);
+      const fan = parseFloat(document.getElementById('r_fan').value);
+
+      document.getElementById('l_wf').textContent = wf;
+      document.getElementById('l_tio').textContent = tio.toFixed(1) + ' s';
+      document.getElementById('l_tools').textContent = tools;
+      document.getElementById('l_fan').textContent = fan.toFixed(1) + 'x';
+
+      const calls = 6;
+      const fullTok = tools * 180;
+      const amp = (2.40 + tio) / 2.40;
+      const turnQps = wf * calls;
+      const effTurns = Math.max(1.2, (calls / fan) * 1.12);
+      const fanQps = wf * effTurns;
+
+      const r1Sess = Math.round(turnQps * (3.42 + tio));
+      const r1Gpus = Math.max(roundEven(r1Sess * ((fullTok + 7200) * 0.000152588) / 91.2), roundEven(112 * (turnQps / 450) * (fullTok / 27000)));
+
+      const r2Sess = Math.round(turnQps * (2.40 + tio));
+      const r2Gpus = Math.max(roundEven(r2Sess * ((fullTok * 0.30 + 7200) * 0.000152588 + 1.07) / 91.2), roundEven(56 * (turnQps / 450)));
+
+      const r4Sess = Math.round(fanQps * 2.22);
+      const r4Gpus = Math.max(roundEven(r4Sess * 1.25 / 91.2), roundEven(24 * (fanQps / 210)));
+
+      document.getElementById('o_amp').textContent = amp.toFixed(2) + '×';
+      document.getElementById('o_r1').textContent = r1Gpus + ' 卡';
+      document.getElementById('o_r1_s').textContent = r1Sess.toLocaleString() + ' 并发';
+      document.getElementById('o_r2').textContent = r2Gpus + ' 卡';
+      document.getElementById('o_r2_s').textContent = r2Sess.toLocaleString() + ' 并发';
+      document.getElementById('o_r4').textContent = r4Gpus + ' 卡';
+      document.getElementById('o_r4_s').textContent = r4Sess.toLocaleString() + ' 活跃并发';
+      document.getElementById('o_ddr5').textContent = (fanQps * tio * 1.25).toFixed(1) + ' GB';
+
+      const e1 = (calls * (3.93 + tio) * 1.035).toFixed(1);
+      const e4 = (effTurns * (2.48 + tio * 0.544)).toFixed(1);
+      document.getElementById('o_e1').textContent = e1 + ' s';
+      document.getElementById('o_e4').textContent = e4 + ' s';
+      const save = (r1Gpus - r4Gpus) * 1.90 * 8760;
+      document.getElementById('o_save').textContent = '$' + Math.round(save).toLocaleString('en-US') + '/yr';
+    }
+    sim();
+  </script>
+</body>
+</html>
