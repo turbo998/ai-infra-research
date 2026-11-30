@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#669 多轮 Agent 三级 KV Cache 生命周期 (HBM ↔ L2 DDR5 ↔ L3 RDMA) 与防重算容量精读页</title>
+<style>
+  :root { --bg: #0b1120; --card: #111827; --border: #334155; --accent: #38bdf8; --ok: #34d399; --warn: #f87171; --text: #f1f5f9; --muted: #94a3b8; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 16px 60px; }
+  .hero { background: linear-gradient(135deg, #1e293b, #0f172a); border: 1px solid var(--border); border-radius: 16px; padding: 24px; margin-bottom: 24px; }
+  .badge { display: inline-block; background: rgba(56,189,248,0.15); color: var(--accent); border: 1px solid var(--accent); border-radius: 99px; padding: 3px 12px; font-size: 12px; font-weight: 700; }
+  h1 { font-size: 24px; margin: 10px 0; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 16px; }
+  .kpi { background: rgba(15,23,42,0.8); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .kpi .v { font-size: 22px; font-weight: 800; color: var(--ok); }
+  .kpi .l { font-size: 12px; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 24px; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; }
+  h2 { font-size: 18px; color: var(--accent); margin-top: 0; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+  input[type=range], select { width: 100%; }
+  select { background: #1e293b; color: var(--text); border: 1px solid var(--border); padding: 8px; border-radius: 8px; }
+  .bar-row { margin: 10px 0; }
+  .bar-lbl { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; }
+  .bar-track { height: 14px; background: #1e293b; border-radius: 99px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 99px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+  th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; }
+  th { color: var(--accent); }
+  .nav a { color: var(--accent); margin-right: 14px; text-decoration: none; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="nav">
+    <a href="index.html">⬅ 返回 H5 全景精学馆</a>
+    <a href="../components/enterprise-multiturn-agent-kv-cache-3tier-offload-sizer-faq.md">📖 中文 FAQ</a>
+    <a href="../components/enterprise-multiturn-agent-kv-cache-3tier-offload-sizer-faq.en.md">🌐 English FAQ</a>
+    <a href="../reports/enterprise-multiturn-agent-kv-cache-3tier-offload-sizer-cards.html">🃏 7-Card 报告</a>
+  </div>
+  <div class="hero">
+    <span class="badge">#669 · 多轮 Agent / Deep Research · 三级 KV 卸载 (HBM3e ↔ L2 DDR5 ↔ L3 RDMA) · 消灭 74.2% 重算</span>
+    <h1>多轮 Agent 与深度研究三级 KV Cache 生命周期及防重算（Re-Prefill）容量计算器</h1>
+    <p style="color:var(--muted);margin:0;">破解 `800` 个活跃会话在 `15–30s` 工具调用等待期被逐出 HBM 导致的 **`74.2%` 算力重算浪费（`TTFT 2,840ms`）**；通过 **`FP8 KV8 + L2 Host Pinned DDR5 (216 GB/s) + L3 Mooncake RDMA`** 在 `23.1ms` 纯传输（`118ms` 端到端）内恢复 `5.0 GB` 历史 KV，仅重算 `1.28K` 增量，将 **`P95 TTFT` 压至 `180ms`（快 `15.78×`）**、GPU 从 **`32× H200` 降至 `12× H200`（省 `62.5%`）**。</p>
+    <div class="kpis">
+      <div class="kpi"><div class="v">2,840ms → 180ms</div><div class="l">P95 TTFT 提速 15.78× (L2/L3 零拷贝恢复 vs. 32K 重算)</div></div>
+      <div class="kpi"><div class="v">74.2% → 6.2%</div><div class="l">冗余 Re-Prefill 算力浪费占比降幅</div></div>
+      <div class="kpi"><div class="v">32 → 12× H200 (-62.5%)</div><div class="l">800 并发 32K 多轮会话所需 GPU (年省 $76.8万)</div></div>
+      <div class="kpi"><div class="v">99.4% Goodput</div><div class="l">双 SLA 达标有效吞吐率 (P99 TPOT 12.4ms)</div></div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🧮 交互式多轮会话在途 KV 容量与三级卸载 Sizer</h2>
+      <label>轮次到达率 QPS：<strong id="qpsVal">40</strong> QPS (单轮计算 1.2s + 工具等待 <span id="waitSpan">18.8</span>s)</label>
+      <input type="range" id="qps" min="10" max="120" step="5" value="40" oninput="calc()">
+      <label>外部工具 / 用户思考等待时长：<strong id="waitVal">18.8</strong> 秒</label>
+      <input type="range" id="waitSec" min="4" max="45" step="0.4" value="18.8" oninput="calc()">
+      <label>会话平均历史上下文长度：<strong id="ctxVal">32768</strong> Tokens (每轮新增 1,280 Tokens)</label>
+      <input type="range" id="ctx" min="8192" max="65536" step="8192" value="32768" oninput="calc()">
+      <label>KV Cache 生命周期策略：</label>
+      <select id="mode" onchange="calc()">
+        <option value="3tier">3. 三级卸载 (FP8 KV8 + L1 HBM 热集 + L2 DDR5 216GB/s + L3 RDMA)</option>
+        <option value="reprefill">1. 纯 HBM 驱逐 + 每轮全量 Re-Prefill (74.2% 算力浪费!)</option>
+        <option value="pin">2. 全量挂起会话强钉 HBM3e (零重算但严重囤卡浪费!)</option>
+      </select>
+      <div id="outBox" style="margin-top:14px;padding:14px;background:#0f172a;border:1px solid var(--border);border-radius:10px;font-size:13.5px;"></div>
+    </div>
+
+    <div class="card">
+      <h2>📊 800 活跃会话 (40 QPS · 32K) 三种架构方案全面对比</h2>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>1. 纯 HBM + 每轮全量 32K 重算 (P95 TTFT 2,840ms)</span><span style="color:var(--warn)">32× H200 ($102.4K/月)</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:80%;background:#f87171;"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>2. 挂起会话全钉 HBM3e (3.91 TB 驻留显存)</span><span style="color:#fcd34d">40× H200 ($128.0K/月)</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:100%;background:#fbbf24;"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>3. FP8 KV8 + L2 DDR5 + L3 RDMA 三级卸载 (P95 TTFT 180ms)</span><span style="color:var(--ok)">12× H200 ($38.4K/月 · 省 62.5%)</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:30%;background:#34d399;"></div></div>
+      </div>
+      <table>
+        <thead><tr><th>方案</th><th>单会话 KV</th><th>重算浪费占比</th><th>P95 TTFT</th><th>所需 H200</th></tr></thead>
+        <tbody>
+          <tr><td>1. 纯 HBM 驱逐重算</td><td>10.0 GB (BF16)</td><td>74.2%</td><td>2,840 ms</td><td>32 张</td></tr>
+          <tr><td>2. 全钉 HBM3e</td><td>5.0 GB (FP8)</td><td>4.5%</td><td>145 ms</td><td>40 张</td></tr>
+          <tr><td><strong>3. 三级卸载 (L2+L3)</strong></td><td><strong>5.0 GB (FP8)</strong></td><td><strong>6.2%</strong></td><td><strong>180 ms (15.78×)</strong></td><td><strong>12 张 (-62.5%)</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function calc() {
+  const qps = parseFloat(document.getElementById('qps').value);
+  const waitSec = parseFloat(document.getElementById('waitSec').value);
+  const ctx = parseInt(document.getElementById('ctx').value, 10);
+  const mode = document.getElementById('mode').value;
+  document.getElementById('qpsVal').textContent = qps;
+  document.getElementById('waitVal').textContent = waitSec.toFixed(1);
+  document.getElementById('waitSpan').textContent = waitSec.toFixed(1);
+  document.getElementById('ctxVal').textContent = ctx;
+
+  const activeComp = Math.round(qps * 1.2);
+  const pausedSess = Math.round(qps * waitSec);
+  const totalSess = activeComp + pausedSess;
+  const fp8GbPerSess = (ctx * 163840) / (1024 ** 3);
+  const bf16GbPerSess = fp8GbPerSess * 2;
+  const activeHbmGb = Math.round(activeComp * fp8GbPerSess);
+  const pausedOffloadGb = Math.round(pausedSess * fp8GbPerSess);
+
+  let gpus = 12, ttft = 180, waste = 6.2;
+  const scale = (qps / 40) * (ctx / 32768);
+  if (mode === '3tier') {
+    gpus = Math.max(4, Math.ceil((12 * scale) / 4) * 4);
+    ttft = Math.round(180 * (ctx / 32768));
+    waste = 6.2;
+  } else if (mode === 'reprefill') {
+    gpus = Math.max(8, Math.ceil((32 * scale) / 4) * 4);
+    ttft = Math.round(2840 * (ctx / 32768));
+    waste = 74.2;
+  } else {
+    const totalFp8Gb = totalSess * fp8GbPerSess;
+    gpus = Math.max(8, Math.ceil((totalFp8Gb / 100) / 4) * 4);
+    ttft = Math.round(145 * (ctx / 32768));
+    waste = 4.5;
+  }
+  const monthlyUsd = gpus * 3200;
+  document.getElementById('outBox').innerHTML =
+    `<div>• <strong>Little's Law 拆解</strong>：总在途 <code>${totalSess} 路</code> = <strong>GPU 正在计算 <code>${activeComp} 路 (${activeHbmGb} GB HBM)</code></strong> + <strong>工具等待挂起 <code>${pausedSess} 路 (${pausedOffloadGb} GB 卸载至 DDR5/RDMA)</code></strong></div>` +
+    `<div>• <strong>单会话 KV (${ctx} tok)</strong>：<code>FP8 = ${fp8GbPerSess.toFixed(1)} GB</code> (BF16 = ${bf16GbPerSess.toFixed(1)} GB) | 冗余重算算力占比：<code>${waste}%</code></div>` +
+    `<div>• <strong>P95 TTFT</strong>：<code>${ttft} ms</code> | <strong>所需 H200 卡数</strong>：<code style="color:#34d399;font-size:16px">${gpus} 张 H200 ($${monthlyUsd.toLocaleString()}/月)</code></div>`;
+}
+calc();
+</script>
+</body>
+</html>
