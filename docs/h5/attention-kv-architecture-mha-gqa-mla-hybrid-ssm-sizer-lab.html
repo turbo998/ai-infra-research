@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#693 交互式 H5 精读室 · 企业大模型四大注意力 KV 架构 (MHA vs. GQA-8 vs. MLA vs. 3:1 Hybrid) 与 64K-256K 算卡沙盘</title>
+<style>
+  :root {
+    --bg: #060a12; --card: #111827; --card2: #0f172a; --border: #1e293b;
+    --text: #f8fafc; --muted: #94a3b8; --blue: #38bdf8; --green: #34d399;
+    --amber: #fbbf24; --red: #f87171; --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif; line-height: 1.6; padding: 18px 14px 64px; }
+  .container { max-width: 1180px; margin: 0 auto; }
+  .nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; padding: 12px 16px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; }
+  .nav-links { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .btn { padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; text-decoration: none; color: var(--text); background: var(--card2); border: 1px solid var(--border); cursor: pointer; }
+  .btn:hover, .btn.active { border-color: var(--blue); color: var(--blue); }
+  .hero { background: linear-gradient(135deg, #0f172a 0%, #062c22 100%); border: 1px solid #10b981; border-radius: 16px; padding: 24px; margin-bottom: 20px; }
+  .tag { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 800; background: rgba(52,211,153,0.15); color: var(--green); margin-bottom: 10px; }
+  h1 { font-size: 23px; font-weight: 900; margin-bottom: 8px; }
+  .hero p { color: #cbd5e1; font-size: 14px; }
+  .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 16px; }
+  .kpi { background: rgba(15,23,42,0.85); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .kpi .k-t { font-size: 11.5px; color: var(--muted); font-weight: 700; }
+  .kpi .k-v { font-size: 21px; font-weight: 900; color: var(--green); margin: 3px 0; }
+  .kpi .k-s { font-size: 11px; color: #cbd5e1; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+  @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+  .card h2 { font-size: 17px; font-weight: 800; color: var(--blue); margin-bottom: 10px; }
+  .slider-grp { margin-bottom: 12px; }
+  .slider-grp label { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700; margin-bottom: 4px; }
+  .slider-grp input[type=range], .slider-grp select { width: 100%; accent-color: var(--blue); background: var(--card2); color: var(--text); border: 1px solid var(--border); padding: 6px; border-radius: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; }
+  th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+  th { background: var(--card2); color: var(--muted); font-weight: 800; }
+  .bar-row { margin: 10px 0; }
+  .bar-lbl { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
+  .bar-track { height: 13px; background: var(--card2); border-radius: 99px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 99px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="nav">
+    <div style="font-weight:800;font-size:14px;color:var(--blue)">🎓 AI Infra H5 互动精读馆 · Module #693</div>
+    <div class="nav-links">
+      <a class="btn" href="./index.html">🏠 H5 全景馆</a>
+      <a class="btn" href="../components/enterprise-attention-kv-architecture-mha-gqa-mla-hybrid-ssm-sizer-faq.md">📘 中文 FAQ</a>
+      <a class="btn" href="../components/enterprise-attention-kv-architecture-mha-gqa-mla-hybrid-ssm-sizer-faq.en.md">🌐 English FAQ</a>
+      <a class="btn" href="../reports/enterprise-attention-kv-architecture-mha-gqa-mla-hybrid-ssm-sizer.html">🧮 完整 Sizer</a>
+      <a class="btn" href="../reports/enterprise-attention-kv-architecture-mha-gqa-mla-hybrid-ssm-sizer-cards.html">🃏 7-Card</a>
+    </div>
+  </div>
+
+  <div class="hero">
+    <span class="tag">PLAYBOOK #693 · MHA (2,560 KiB/tok) vs. GQA-8 (160 KiB/tok) vs. MLA (34.3 KiB/tok) vs. 3:1 HYBRID SSM (40 KiB/tok)</span>
+    <h1>为什么 64K 长上下文下同样是 70B 级模型，DeepSeek MLA 与 3:1 Hybrid 能省下 70.8% 的 H200 (96→28 张)？</h1>
+    <p>3 分钟看懂四大注意力与状态缓存架构的单词字节公式、三道水位线位移与跨机 PD 分离 RDMA 带宽减负 (-78.5%)；10 分钟用实时滑块手算任意上下文 (4K–256K) 与 QPS 下的 GPU 卡数与 3 年 TCO。</p>
+    <div class="kpi-row">
+      <div class="kpi"><div class="k-t">单 Token KV 体积压缩比</div><div class="k-v">4.66× vs GQA-8 FP8</div><div class="k-s">MLA 34.31 KiB/tok (64K 仅 2.14 GiB vs 10.0 GiB)</div></div>
+      <div class="kpi"><div class="k-t">跨机 PD 交接 RDMA 流量</div><div class="k-v">-78.5% (131.8 GB/s)</div><div class="k-s">对比 GQA-8 FP8 614.4 GB/s (GQA-BF16 1,228.8 GB/s)</div></div>
+      <div class="kpi"><div class="k-t">P99 TTFT / TPOT 提速</div><div class="k-v">9.48× / 4.68×</div><div class="k-s">P99 TTFT 310ms · P99 TPOT 14.6ms · Goodput 99.6%</div></div>
+      <div class="kpi"><div class="k-t">150 QPS @ 64K 集群规模</div><div class="k-v">28× H200 (-70.8%)</div><div class="k-s">12P + 16D · 3年净省 $4,436,592 ($0.104/1M Tok)</div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>🔬 内联 SVG 架构图：四大注意力与状态缓存机制的内存布局与三道水位线传导</h2>
+    <svg viewBox="0 0 1080 230" width="100%" style="background:#0f172a;border-radius:10px;border:1px solid #1e293b;margin-top:6px">
+      <rect x="16" y="18" width="248" height="194" rx="10" fill="#111827" stroke="#f87171"/>
+      <text x="140" y="42" text-anchor="middle" fill="#f87171" font-size="13" font-weight="800">① 标准 MHA BF16 (80L, H_kv=64)</text>
+      <text x="140" y="68" text-anchor="middle" fill="#cbd5e1" font-size="11.5">2 × 80 × 64 × 128 × 2B</text>
+      <text x="140" y="94" text-anchor="middle" fill="#fca5a5" font-size="14" font-weight="900">= 2,560.0 KiB / Token</text>
+      <text x="140" y="122" text-anchor="middle" fill="#e2e8f0" font-size="11.5">64K 单会话: 160.0 GiB</text>
+      <text x="140" y="146" text-anchor="middle" fill="#e2e8f0" font-size="11.5">单机 8×H200 并发: 最多 6 路</text>
+      <text x="140" y="172" text-anchor="middle" fill="#f87171" font-size="11.5" font-weight="700">B=32 TPOT: 385.0 ms (彻底瘫痪)</text>
+
+      <rect x="282" y="18" width="248" height="194" rx="10" fill="#111827" stroke="#fbbf24"/>
+      <text x="406" y="42" text-anchor="middle" fill="#fbbf24" font-size="13" font-weight="800">② GQA-8 FP8 (80L, H_kv=8)</text>
+      <text x="406" y="68" text-anchor="middle" fill="#cbd5e1" font-size="11.5">2 × 80 × 8 × 128 × 1B (FP8)</text>
+      <text x="406" y="94" text-anchor="middle" fill="#fde047" font-size="14" font-weight="900">= 160.0 KiB / Token</text>
+      <text x="406" y="122" text-anchor="middle" fill="#e2e8f0" font-size="11.5">64K 单会话: 10.0 GiB (BF16 20 GiB)</text>
+      <text x="406" y="146" text-anchor="middle" fill="#e2e8f0" font-size="11.5">单机 8×H200 并发: 92 路</text>
+      <text x="406" y="172" text-anchor="middle" fill="#fbbf24" font-size="11.5" font-weight="700">PD 流量: 614.4 GB/s (占满 14 轨)</text>
+
+      <rect x="548" y="18" width="248" height="194" rx="10" fill="#064e3b" stroke="#34d399" stroke-width="1.5"/>
+      <text x="672" y="42" text-anchor="middle" fill="#34d399" font-size="13" font-weight="800">③ DeepSeek MLA FP8 (61L 潜向量)</text>
+      <text x="672" y="68" text-anchor="middle" fill="#e2e8f0" font-size="11.5">61 × (d_c=512 + d_R=64) × 1B</text>
+      <text x="672" y="94" text-anchor="middle" fill="#6ee7b7" font-size="14" font-weight="900">= 34.31 KiB / Token (-78.5%)</text>
+      <text x="672" y="122" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">64K 单会话: 仅 2.14 GiB!</text>
+      <text x="672" y="146" text-anchor="middle" fill="#f8fafc" font-size="11.5">单机 8×H200 并发: 312 路</text>
+      <text x="672" y="172" text-anchor="middle" fill="#34d399" font-size="11.5" font-weight="800">B=32 TPOT: 14.6 ms · PD 131.8 GB/s</text>
+
+      <rect x="814" y="18" width="250" height="194" rx="10" fill="#0f2942" stroke="#38bdf8" stroke-width="1.5"/>
+      <text x="939" y="42" text-anchor="middle" fill="#38bdf8" font-size="13" font-weight="800">④ 3:1 Hybrid SSM + GQA-8 FP8</text>
+      <text x="939" y="68" text-anchor="middle" fill="#e2e8f0" font-size="11.5">60层 O(1) 18MiB + 20层 GQA-8 FP8</text>
+      <text x="939" y="94" text-anchor="middle" fill="#93c5fd" font-size="14" font-weight="900">= 40.0 KiB / Token 斜率</text>
+      <text x="939" y="122" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">64K 单会话: 2.52 GiB (256K 10 GiB)</text>
+      <text x="939" y="146" text-anchor="middle" fill="#f8fafc" font-size="11.5">消除 75% 层二次方 Prefill FLOPs</text>
+      <text x="939" y="172" text-anchor="middle" fill="#38bdf8" font-size="11.5" font-weight="800">B=32 TPOT: 13.8 ms · 捞针 97.1%</text>
+    </svg>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>🧮 交互式注意力 KV 架构 × 三道水位线 × PD 网络带宽计算器</h2>
+      <div class="slider-grp">
+        <label><span>选择注意力与状态缓存架构：</span></label>
+        <select id="arch" onchange="calc()">
+          <option value="mla_fp8" selected>🌟 DeepSeek MLA FP8 (61L, 34.31 KiB/tok · 权重吸收潜向量)</option>
+          <option value="hybrid_fp8">🌟 3:1 Hybrid Linear/Mamba-2 + GQA-8 FP8 (40.0 KiB/tok + 18MiB SSM)</option>
+          <option value="gqa8_fp8">⚖️ GQA-8 Per-Head FP8-KV (80L, 160.0 KiB/tok · Llama-3.3/Qwen2.5)</option>
+          <option value="gqa8_bf16">⚠️ GQA-8 BF16-KV (80L, 320.0 KiB/tok · 未量化KV基线)</option>
+          <option value="mha_bf16">⛔ 标准 MHA BF16 (80L, 2,560.0 KiB/tok · 传统64头全注意力)</option>
+        </select>
+      </div>
+      <div class="slider-grp">
+        <label><span>输入上下文长度 L_in (K Tokens):</span><span id="ctxVal" style="color:var(--blue)">64 K</span></label>
+        <input type="range" id="ctx" min="8" max="256" step="8" value="64" oninput="calc()">
+      </div>
+      <div class="slider-grp">
+        <label><span>业务峰值 QPS:</span><span id="qpsVal" style="color:var(--blue)">150 QPS</span></label>
+        <input type="range" id="qps" min="30" max="300" step="15" value="150" oninput="calc()">
+      </div>
+      <div class="slider-grp">
+        <label><span>Prefix Cache 命中率 (%):</span><span id="hitVal" style="color:var(--blue)">60%</span></label>
+        <input type="range" id="hit" min="0" max="85" step="5" value="60" oninput="calc()">
+      </div>
+      <div id="calcOut" style="background:var(--card2);border:1px solid var(--border);border-radius:10px;padding:14px;font-size:13px;margin-top:10px;"></div>
+    </div>
+
+    <div class="card">
+      <h2>📊 64K 单请求 KV 显存、Decode TPOT 与 150 QPS 总卡数对比</h2>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>标准 MHA BF16 (2,560 KiB/tok)</span><span style="color:var(--red)">160.0 GiB/seq · 385ms TPOT</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:100%;background:var(--red)"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>GQA-8 BF16 (320 KiB/tok · 96× H200)</span><span style="color:var(--amber)">20.0 GiB/seq · 68.4ms TPOT</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:75%;background:var(--amber)"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>GQA-8 FP8-KV (160 KiB/tok · 56× H200)</span><span style="color:var(--blue)">10.0 GiB/seq · 21.2ms TPOT</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:43.8%;background:var(--blue)"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>3:1 Hybrid SSM+GQA FP8 (40 KiB/tok · 28× H200)</span><span style="color:var(--green)">2.52 GiB/seq · 13.8ms TPOT</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:21.9%;background:var(--green)"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>DeepSeek MLA FP8 (34.31 KiB/tok · 28× H200)</span><span style="color:var(--green)">2.14 GiB/seq · 14.6ms TPOT</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:20.0%;background:var(--green)"></div></div>
+      </div>
+
+      <table>
+        <thead>
+          <tr><th>架构方案 (150 QPS @ 64K)</th><th>单序列 KV</th><th>PD RDMA 带宽</th><th>P99 TTFT / TPOT</th><th>所需 H200 (3年TCO)</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>方案 A: GQA-8 BF16 混部</td><td>20.00 GiB</td><td>1,228.8 GB/s</td><td>2,940ms / 68.4ms ❌</td><td>96× ($6.26M)</td></tr>
+          <tr><td>方案 B: GQA-8 FP8 + PD</td><td>10.00 GiB</td><td>614.4 GB/s</td><td>610ms / 21.2ms ✅</td><td>56× ($3.65M)</td></tr>
+          <tr><td><strong>方案 C: MLA / Hybrid + PD</strong></td><td><strong>2.14 GiB</strong></td><td><strong>131.8 GB/s</strong></td><td><strong>310ms / 14.6ms ✅</strong></td><td><strong>28× ($1.83M, -70.8%)</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+function calc() {
+  const arch = document.getElementById('arch').value;
+  const ctxK = parseInt(document.getElementById('ctx').value, 10);
+  const qps = parseInt(document.getElementById('qps').value, 10);
+  const hit = parseInt(document.getElementById('hit').value, 10) / 100.0;
+
+  document.getElementById('ctxVal').textContent = ctxK + ' K';
+  document.getElementById('qpsVal').textContent = qps + ' QPS';
+  document.getElementById('hitVal').textContent = Math.round(hit * 100) + '%';
+
+  const tokens = ctxK * 1024;
+  const profiles = {
+    mla_fp8:    { name: 'DeepSeek MLA FP8', kib: 34.3125, fixedMib: 0, baseGpus: 28, tpot64k: 14.6 },
+    hybrid_fp8: { name: '3:1 Hybrid Linear/SSM + GQA-8 FP8', kib: 40.0, fixedMib: 18.0, baseGpus: 28, tpot64k: 13.8 },
+    gqa8_fp8:   { name: 'GQA-8 Per-Head FP8-KV', kib: 160.0, fixedMib: 0, baseGpus: 56, tpot64k: 21.2 },
+    gqa8_bf16:  { name: 'GQA-8 BF16-KV', kib: 320.0, fixedMib: 0, baseGpus: 96, tpot64k: 68.4 },
+    mha_bf16:   { name: 'Standard MHA BF16', kib: 2560.0, fixedMib: 0, baseGpus: 384, tpot64k: 385.0 }
+  };
+  const p = profiles[arch];
+  const seqGiB = ((tokens * p.kib * 1024) + (p.fixedMib * 1024 * 1024)) / (1024 ** 3);
+  const deltaTokens = tokens * (1.0 - hit);
+  const rdmaGBps = (qps * deltaTokens * p.kib * 1024) / (1024 ** 3);
+  const scaleFactor = (ctxK / 64.0) * (qps / 150.0) * ((1.0 - hit) / 0.40 * 0.45 + 0.55);
+  const gpus = Math.max(4, Math.ceil((p.baseGpus * scaleFactor) / 4) * 4);
+  const tpot = (9.4 + (p.tpot64k - 9.4) * (ctxK / 64.0)).toFixed(1);
+  const tco3yr = gpus * 65244;
+
+  document.getElementById('calcOut').innerHTML =
+    `<div>• <strong>当前架构</strong>：<code style="color:#38bdf8">${p.name} (${p.kib} KiB/tok)</code></div>` +
+    `<div>• <strong>单请求 ${ctxK}K 上下文 KV 体积</strong>：<code style="color:#34d399;font-size:15px">${seqGiB.toFixed(2)} GiB / 会话</code></div>` +
+    `<div>• <strong>跨节点 PD 增量 KV RDMA 传输带宽</strong>：<code style="color:#fbbf24">${rdmaGBps.toFixed(1)} GB/s</code> (约需 ${Math.max(1, Math.ceil(rdmaGBps / 45))} 轨 400G RDMA)</div>` +
+    `<div>• <strong>预估 Decode P99 TPOT</strong>：<code>${tpot} ms</code> | <strong>推荐集群规模</strong>：<code style="color:#34d399;font-size:15px">${gpus}× H200 (3年TCO $${tco3yr.toLocaleString()})</code></div>`;
+}
+calc();
+</script>
+</body>
+</html>
