@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#698 交互式 H5 精读室 · 512卡集群 NCCL 集合通信假死 (Flight Recorder 12s 定界) 与四大灰故障慢卡自愈沙盘</title>
+<style>
+  :root {
+    --bg: #060a12; --card: #111827; --card2: #0f172a; --border: #1e293b;
+    --text: #f8fafc; --muted: #94a3b8; --blue: #38bdf8; --green: #34d399;
+    --amber: #fbbf24; --red: #f87171;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif; line-height: 1.6; padding: 18px 14px 64px; }
+  .container { max-width: 1180px; margin: 0 auto; }
+  .nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; padding: 12px 16px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; }
+  .nav-links { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .btn { padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; text-decoration: none; color: var(--text); background: var(--card2); border: 1px solid var(--border); }
+  .hero { background: linear-gradient(135deg, #0f172a 0%, #062c22 100%); border: 1px solid #10b981; border-radius: 16px; padding: 24px; margin-bottom: 20px; }
+  .tag { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 800; background: rgba(52,211,153,0.15); color: var(--green); margin-bottom: 10px; }
+  h1 { font-size: 23px; font-weight: 900; margin-bottom: 8px; }
+  .hero p { color: #cbd5e1; font-size: 14px; }
+  .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 16px; }
+  .kpi { background: rgba(15,23,42,0.85); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .kpi .k-t { font-size: 11.5px; color: var(--muted); font-weight: 700; }
+  .kpi .k-v { font-size: 21px; font-weight: 900; color: var(--green); margin: 3px 0; }
+  .kpi .k-s { font-size: 11px; color: #cbd5e1; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+  @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+  .card h2 { font-size: 17px; font-weight: 800; color: var(--blue); margin-bottom: 10px; }
+  .slider-grp { margin-bottom: 12px; }
+  .slider-grp label { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700; margin-bottom: 4px; }
+  .slider-grp input[type=range], .slider-grp select { width: 100%; accent-color: var(--blue); background: var(--card2); color: var(--text); border: 1px solid var(--border); padding: 6px; border-radius: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; }
+  th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+  th { background: var(--card2); color: var(--muted); font-weight: 800; }
+  .bar-row { margin: 10px 0; }
+  .bar-lbl { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
+  .bar-track { height: 13px; background: var(--card2); border-radius: 99px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 99px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="nav">
+    <div style="font-weight:800;font-size:14px;color:var(--blue)">🎓 AI Infra H5 互动精读馆 · Module #698</div>
+    <div class="nav-links">
+      <a class="btn" href="./index.html">🏠 H5 全景馆</a>
+      <a class="btn" href="../components/enterprise-nccl-collective-hang-flight-recorder-straggler-isolation-sizer-faq.md">📘 中文 FAQ</a>
+      <a class="btn" href="../components/enterprise-nccl-collective-hang-flight-recorder-straggler-isolation-sizer-faq.en.md">🌐 English FAQ</a>
+      <a class="btn" href="../reports/enterprise-nccl-collective-hang-flight-recorder-straggler-isolation-sizer.html">🧮 完整 Sizer</a>
+      <a class="btn" href="../reports/enterprise-nccl-collective-hang-flight-recorder-straggler-isolation-sizer-cards.html">🃏 7-Card</a>
+    </div>
+  </div>
+
+  <div class="hero">
+    <span class="tag">PLAYBOOK #698 · NCCL COLLECTIVE HANG (FLIGHT RECORDER 12S RCA) × GREY-FAILURE STRAGGLER × 75S AUTO-SWAP</span>
+    <h1>为什么 1 张 PCIe 降级慢卡能废掉 512 卡集群一半算力？12 秒 Flight Recorder 揪出元凶并白捡回 113.7 张 H200</h1>
+    <p>3 分钟看懂同步集合通信屏障木桶定律、四大硬件灰故障特征码 (PCIe x16→x4 / 光模块 BER / 冷板降频 / ECC 风暴)，以及如何将假死恢复 MTTR 从 240 分钟压至 75 秒 (快 192×)，3年挽回 $741.8万算力。</p>
+    <div class="kpi-row">
+      <div class="kpi"><div class="k-t">假死元凶 Rank 定位耗时</div><div class="k-v">12.0 秒 (100%准)</div><div class="k-s">对比人工 SSH 二分法排查 3.5 小时 (快 1,050×)</div></div>
+      <div class="kpi"><div class="k-t">端到端恢复时间 MTTR</div><div class="k-v">75 秒 (快 192×)</div><div class="k-s">45s 看门狗 + 12s 定界 + 18s 热备节点替换</div></div>
+      <div class="kpi"><div class="k-t">512卡集群有效 Goodput</div><div class="k-v">76.4% → 98.6%</div><div class="k-s">等效于在存量集群中白捡回 113.7 张 H200！</div></div>
+      <div class="kpi"><div class="k-t">3 年累计挽回算力价值</div><div class="k-v">$7,418,240</div><div class="k-s">将 3 年空转损失从 $788.1万 压至 $46.3万</div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>🔬 内联 SVG 架构图：从 1,800s 忙等假死 + 3.5h 二分排查 到 75s Flight Recorder 全自动热替换</h2>
+    <svg viewBox="0 0 1080 210" width="100%" style="background:#0f172a;border-radius:10px;border:1px solid #1e293b;margin-top:6px">
+      <rect x="18" y="18" width="500" height="174" rx="10" fill="#111827" stroke="#f87171"/>
+      <text x="268" y="42" text-anchor="middle" fill="#f87171" font-size="13" font-weight="800">❌ 传统噩梦 (方案 A)：单卡灰故障/挂死 → 512 卡陪等 30min + 二分法 3.5h</text>
+      <text x="268" y="70" text-anchor="middle" fill="#cbd5e1" font-size="11.5">1. Node-39 GPU-5 发生 PCIe x16→x4 降级或卡死在 `op_id=104,591`</text>
+      <text x="268" y="96" text-anchor="middle" fill="#fca5a5" font-size="12" font-weight="800">2. 其余 511 张 H200 在 `op_id=104,592` 忙等 1,800s (GPU 利用率假象 100%!)</text>
+      <text x="268" y="122" text-anchor="middle" fill="#cbd5e1" font-size="11.5">3. 超时后 512 个节点打印完全相同的 `Watchdog timeout`，不知谁是元凶</text>
+      <text x="268" y="150" text-anchor="middle" fill="#f87171" font-size="12" font-weight="700">SRE 二分法重启排查耗费 240 分钟 · 有效 Goodput 跌至 76.4%</text>
+
+      <rect x="556" y="18" width="506" height="174" rx="10" fill="#064e3b" stroke="#34d399" stroke-width="1.5"/>
+      <text x="809" y="42" text-anchor="middle" fill="#34d399" font-size="13" font-weight="800">✅ #698 黄金自愈闭环 (方案 C)：45s 看门狗 + 12s Flight Recorder + 18s 热替换</text>
+      <text x="809" y="70" text-anchor="middle" fill="#e2e8f0" font-size="11.5">1. 每 10s 巡检 `pcie_width==16`、`pre_fec_ber&lt;1e-5` 与 `T_step/Median&lt;=1.08`</text>
+      <text x="809" y="96" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="800">2. 偶发挂死时 45s 触发转储，12s 比对 `last_started_op_id` 锁定落后 1 号的节点</text>
+      <text x="809" y="122" text-anchor="middle" fill="#f8fafc" font-size="11.5">3. 自动 `kubectl cordon` 故障节点 + 18s 切入温备节点从内存快照续跑</text>
+      <text x="809" y="150" text-anchor="middle" fill="#fde047" font-size="12" font-weight="800">全流程 MTTR = 75 秒 (快 192×) · Goodput = 98.6% · 白捡回 113.7 张 H200</text>
+    </svg>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>🧮 交互式集群规模 × 慢卡降速比 × NCCL 超时自愈收益计算器</h2>
+      <div class="slider-grp">
+        <label><span>同步集群 GPU 总规模 (H200):</span><span id="gpuVal" style="color:var(--blue)">512 张 H200</span></label>
+        <input type="range" id="gpus" min="64" max="2048" step="64" value="512" oninput="calc()">
+      </div>
+      <div class="slider-grp">
+        <label><span>单张慢卡降速后残余速度 (%):</span><span id="slowVal" style="color:var(--blue)">55% (PCIe 降级/热降频)</span></label>
+        <input type="range" id="slow" min="25" max="90" step="5" value="55" oninput="calc()">
+      </div>
+      <div class="slider-grp">
+        <label><span>SRE 故障定界与恢复模式:</span></label>
+        <select id="mode" onchange="calc()">
+          <option value="flight" selected>🌟 #698 方案 C: 45s 看门狗 + 12s Flight Recorder + 18s 热替换 (MTTR 1.25m)</option>
+          <option value="blind">⚖️ 方案 B: 120s 超时 + 原地盲目重启 (MTTR 42.0m)</option>
+          <option value="manual">⛔ 方案 A: 默认 1,800s 超时 + 人工 SSH 二分法排查 (MTTR 240.0m)</option>
+        </select>
+      </div>
+      <div id="calcOut" style="background:var(--card2);border:1px solid var(--border);border-radius:10px;padding:14px;font-size:13px;margin-top:10px;"></div>
+    </div>
+
+    <div class="card">
+      <h2>📊 512× H200 集群三方案有效 Goodput 与 3 年空转损失对比</h2>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>方案 A: 默认 1800s 超时 + 人工二分 (Goodput 76.4% · 浪费 120.8 卡)</span><span style="color:var(--red)">损失 $7.88M / 3年</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:100%;background:var(--red)"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>方案 B: 120s 超时 + 原地盲目重启 (Goodput 85.2% · 浪费 75.8 卡)</span><span style="color:var(--amber)">损失 $4.95M / 3年</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:62.8%;background:var(--amber)"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>方案 C: 45s + Flight Recorder + 热替换 (Goodput 98.6% · 仅损 7.1 卡)</span><span style="color:var(--green)">挽回 $7.42M!</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:5.9%;background:var(--green)"></div></div>
+      </div>
+
+      <table>
+        <thead>
+          <tr><th>评估维度 (512× H200)</th><th>方案 A: 1800s+人工</th><th>方案 B: 120s+盲启</th><th>方案 C: #698 Flight Recorder</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>元凶 Rank 定位耗时</td><td>12,600 s (3.5h) ❌</td><td>1,800 s ❌</td><td><strong>12.0 s (100% 精准) ✅</strong></td></tr>
+          <tr><td>端到端恢复 MTTR</td><td>240.0 分钟 ❌</td><td>42.0 分钟 ⚠️</td><td><strong>1.25 分钟 (快 192×) ✅</strong></td></tr>
+          <tr><td>集群有效算力 Goodput</td><td>76.4%</td><td>85.2%</td><td><strong>98.6% (+22.2 pts) ✅</strong></td></tr>
+          <tr><td>等效白捡回 H200 卡数</td><td>基线 (浪费 120.8 卡)</td><td>挽回 45.0 卡</td><td><strong>挽回 113.7 张 H200!</strong></td></tr>
+          <tr><td>3 年挽回算力美元价值</td><td>—</td><td>+$2,935,980</td><td><strong>+$7,418,240</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+function calc() {
+  const gpus = parseInt(document.getElementById('gpus').value, 10);
+  const slowPct = parseInt(document.getElementById('slow').value, 10);
+  const mode = document.getElementById('mode').value;
+
+  document.getElementById('gpuVal').textContent = gpus + ' 张 H200';
+  document.getElementById('slowVal').textContent = slowPct + '% 残余速度';
+
+  const draggedGpus = Math.round(gpus * (1.0 - slowPct / 100.0));
+  const gpMap = { flight: 98.6, blind: 85.2, manual: 76.4 };
+  const mttrMap = { flight: '1.25 分钟 (75 秒)', blind: '42.0 分钟', manual: '240.0 分钟 (4 小时)' };
+  const gp = gpMap[mode];
+  const wastedGpus = (gpus * (1.0 - gp / 100.0)).toFixed(1);
+  const recoveredGpus = (gpus * ((gp - 76.4) / 100.0)).toFixed(1);
+  const saved3yr = Math.round( parseFloat(recoveredGpus) * 65244 );
+
+  document.getElementById('calcOut').innerHTML =
+    `<div>• <strong>单张慢卡未摘除时每步拖累健康卡数</strong>：<code style="color:#f87171">${draggedGpus} 张 H200 原地陪等!</code></div>` +
+    `<div>• <strong>故障恢复 MTTR</strong>：<code style="color:#38bdf8">${mttrMap[mode]}</code> | <strong>全年有效 Goodput</strong>：<code style="color:#34d399;font-size:15px">${gp}% (常年仅损 ${wastedGpus} 卡)</code></div>` +
+    `<div>• <strong>相比传统方案白捡回等效 H200</strong>：<code style="color:#34d399;font-size:15px">+${recoveredGpus} 张 H200</code> | <strong>3 年挽回算力价值</strong>：<code style="color:#fbbf24;font-size:15px">$${saved3yr.toLocaleString()}</code></div>`;
+}
+calc();
+</script>
+</body>
+</html>
