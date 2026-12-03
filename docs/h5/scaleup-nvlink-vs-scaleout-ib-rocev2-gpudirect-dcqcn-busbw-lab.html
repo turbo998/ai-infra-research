@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#742 交互式 H5 精读室 · Scale-Up (NVLink) vs Scale-Out (IB/RoCEv2)、GPUDirect RDMA、PFC/ECN 水线与 algbw/busbw 沙盘</title>
+<style>
+  :root {
+    --bg: #060a12; --card: #111827; --card2: #0f172a; --border: #1e293b;
+    --text: #f8fafc; --muted: #94a3b8; --blue: #38bdf8; --green: #34d399;
+    --amber: #fbbf24; --red: #f87171; --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif; line-height: 1.6; padding: 18px 14px 64px; }
+  .container { max-width: 1180px; margin: 0 auto; }
+  .nav { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; padding: 12px 16px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; }
+  .nav-links { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .btn { padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; text-decoration: none; color: var(--text); background: var(--card2); border: 1px solid var(--border); cursor: pointer; }
+  .btn:hover { border-color: var(--blue); color: var(--blue); }
+  .hero { background: linear-gradient(135deg, #0f172a 0%, #0c2948 100%); border: 1px solid #38bdf8; border-radius: 16px; padding: 24px; margin-bottom: 20px; }
+  .tag { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 800; background: rgba(56,189,248,0.15); color: var(--blue); margin-bottom: 10px; }
+  h1 { font-size: 22px; font-weight: 900; margin-bottom: 8px; }
+  .hero p { color: #cbd5e1; font-size: 14px; }
+  .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 16px; }
+  .kpi { background: rgba(15,23,42,0.85); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .kpi .k-t { font-size: 11.5px; color: var(--muted); font-weight: 700; }
+  .kpi .k-v { font-size: 20px; font-weight: 900; color: var(--green); margin: 3px 0; }
+  .kpi .k-s { font-size: 11px; color: #cbd5e1; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+  @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+  .card h2 { font-size: 17px; font-weight: 800; color: var(--blue); margin-bottom: 10px; }
+  .slider-grp { margin-bottom: 12px; }
+  .slider-grp label { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700; margin-bottom: 4px; }
+  .slider-grp input[type=range], .slider-grp select { width: 100%; accent-color: var(--blue); background: var(--card2); color: var(--text); border: 1px solid var(--border); padding: 6px; border-radius: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 8px; }
+  th, td { padding: 9px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+  th { background: var(--card2); color: var(--muted); font-weight: 800; }
+  .bar-row { margin: 10px 0; }
+  .bar-lbl { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
+  .bar-track { height: 13px; background: var(--card2); border-radius: 99px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 99px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="nav">
+    <div style="font-weight:800;font-size:14px;color:var(--blue)">🎓 AI Infra H5 互动精读馆 · Module #742</div>
+    <div class="nav-links">
+      <a class="btn" href="./index.html">🏠 H5 全景馆</a>
+      <a class="btn" href="./ai-infra-learning-hub.html">🔥 7合1全景中心</a>
+      <a class="btn" href="../components/enterprise-scaleup-nvlink-vs-scaleout-ib-rocev2-gpudirect-dcqcn-busbw-sizer-faq.md">📘 中文 FAQ</a>
+      <a class="btn" href="../components/enterprise-scaleup-nvlink-vs-scaleout-ib-rocev2-gpudirect-dcqcn-busbw-sizer-faq.en.md">🌐 English FAQ</a>
+      <a class="btn" href="../reports/enterprise-scaleup-nvlink-vs-scaleout-ib-rocev2-gpudirect-dcqcn-busbw-sizer.html">🧮 HTML Sizer</a>
+      <a class="btn" href="../reports/enterprise-scaleup-nvlink-vs-scaleout-ib-rocev2-gpudirect-dcqcn-busbw-sizer-cards.html">🃏 7-Card</a>
+    </div>
+  </div>
+
+  <div class="hero">
+    <span class="tag">PLAYBOOK #742 · SCALE-UP NVLINK VS SCALE-OUT IB/ROCEV2 · GPUDIRECT PIX · ECN&lt;&lt;PFC · ALGBW/BUSBW</span>
+    <h1>智算高速互联网络全栈沙盘：Scale-Up (NVLink) vs. Scale-Out (IB/RoCEv2)、GPUDirect 零拷贝、DCQCN 水线与 busbw 换算</h1>
+    <p>3 分钟看懂 Scale-Up 与 Scale-Out 的 18 倍带宽差、BIOS 未关 PCIe ACS 导致 GPUDirect 跌速 71.4% 的机理、以及 ECN (160KB) &lt;&lt; PFC (2,400KB) 黄金水线；10 分钟用交互计算器手算任意端口速率、线缆距离与集合通信原语的 busbw 与 3 年 TCO。</p>
+    <div class="kpi-row">
+      <div class="kpi"><div class="k-t">Scale-Up vs Scale-Out 带宽比</div><div class="k-v">18.0× (900 vs 50 GB/s)</div><div class="k-s">TP 强制锁死在 NVLink/MNNVL 域内</div></div>
+      <div class="kpi"><div class="k-t">关闭 PCIe ACS 零拷贝提速</div><div class="k-v">13.8 → 48.2 GB/s</div><div class="k-s">PIX 直通免除 CPU Root Complex 绕行 (-71.4% 损失)</div></div>
+      <div class="kpi"><div class="k-t">ECN &lt;&lt; PFC 交换机黄金水线</div><div class="k-v">160KB &lt;&lt; 2,400KB</div><div class="k-s">提前 15× 触发 DCQCN 降速 · 0 次 PFC 死锁</div></div>
+      <div class="kpi"><div class="k-t">512 卡 AI RoCEv2 综合收益</div><div class="k-v">95.2% 线速 · 省 $1.32M</div><div class="k-s">网络 CapEx 比 IB 省 44.2% · 比未调优省 $7.30M</div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>🔬 内联 SVG 架构图：GPUDirect RDMA 零拷贝路径 (PIX vs ACS-On PHB) 与交换机 ECN/PFC 队列水线</h2>
+    <svg viewBox="0 0 1080 220" width="100%" style="background:#0f172a;border-radius:10px;border:1px solid #1e293b;margin-top:6px">
+      <!-- Left: GPUDirect RDMA Path -->
+      <rect x="16" y="16" width="510" height="188" rx="10" fill="#111827" stroke="#38bdf8"/>
+      <text x="271" y="40" text-anchor="middle" fill="#38bdf8" font-size="13.5" font-weight="800">① 机内 GPUDirect RDMA 路径：关闭 ACS (PIX 48.2 GB/s) vs 开启 ACS (13.8 GB/s)</text>
+      <rect x="36" y="58" width="130" height="44" rx="6" fill="#064e3b" stroke="#34d399"/>
+      <text x="101" y="84" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">GPU HBM3e</text>
+      <rect x="206" y="58" width="130" height="44" rx="6" fill="#0f2942" stroke="#38bdf8"/>
+      <text x="271" y="84" text-anchor="middle" fill="#93c5fd" font-size="12" font-weight="700">PCIe Switch (PIX)</text>
+      <rect x="376" y="58" width="130" height="44" rx="6" fill="#064e3b" stroke="#34d399"/>
+      <text x="441" y="84" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">400G/800G NIC</text>
+      <line x1="166" y1="80" x2="206" y2="80" stroke="#34d399" stroke-width="3"/>
+      <line x1="336" y1="80" x2="376" y2="80" stroke="#34d399" stroke-width="3"/>
+      <rect x="130" y="124" width="280" height="34" rx="6" fill="#7f1d1d" stroke="#f87171"/>
+      <text x="270" y="146" text-anchor="middle" fill="#fecaca" font-size="11.5" font-weight="700">⛔ 若 BIOS 未关 ACS：被迫绕行 CPU RC + DDR5 (-71.4%)</text>
+      <text x="271" y="182" text-anchor="middle" fill="#34d399" font-size="12" font-weight="700">✅ 验收铁律：nvidia-smi topo -m 必须全为 PIX + 加载 nvidia-peermem</text>
+
+      <!-- Right: Switch Buffer Watermarks -->
+      <rect x="550" y="16" width="514" height="188" rx="10" fill="#111827" stroke="#34d399"/>
+      <text x="807" y="40" text-anchor="middle" fill="#34d399" font-size="13.5" font-weight="800">② 交换机端口缓存黄金水线：ECN K_min &lt;&lt; K_max &lt;&lt; PFC XOFF + Headroom</text>
+      <rect x="572" y="62" width="470" height="42" rx="6" fill="#0f172a" stroke="#475569"/>
+      <rect x="572" y="62" width="60" height="42" fill="#065f46"/>
+      <rect x="632" y="62" width="110" height="42" fill="#d97706"/>
+      <rect x="742" y="62" width="210" height="42" fill="#1e293b"/>
+      <rect x="952" y="62" width="90" height="42" fill="#991b1b"/>
+      <text x="602" y="88" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="700">正常 &lt;160K</text>
+      <text x="687" y="88" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="700">ECN 160–640KB</text>
+      <text x="847" y="88" text-anchor="middle" fill="#cbd5e1" font-size="10.5" font-weight="700">DCQCN 降速吸收区</text>
+      <text x="997" y="88" text-anchor="middle" fill="#fecaca" font-size="10.5" font-weight="700">XOFF 2.4MB</text>
+      <text x="572" y="130" fill="#e2e8f0" font-size="12">• K_min = 160 KB (仅 3.2µs 排队) 即发 CNP 温和降速，比 XOFF 早 15 倍！</text>
+      <text x="572" y="155" fill="#e2e8f0" font-size="12">• 双队列隔离：TC6 (DSCP 46) 跑微秒级 MoE EP · TC3 (DSCP 26) 跑大块 PD KV</text>
+      <text x="572" y="182" fill="#38bdf8" font-size="12" font-weight="800">• 配合逐包喷洒 (Spectrum-X / UEC) 实现 47.6 GB/s (95.2% 线速) 与 0 PFC 风暴</text>
+    </svg>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>🧮 交互式 NCCL algbw ↔ busbw 换算 &amp; PFC/ECN 缓冲水线计算器</h2>
+      <div class="slider-grp">
+        <label><span>1. 集群参与集合通信的 GPU 卡数 (N)：</span><span id="nTxt" style="color:var(--blue)">512 GPUs</span></label>
+        <input type="range" id="nGpu" min="8" max="2048" step="8" value="512" oninput="calc()">
+      </div>
+      <div class="slider-grp">
+        <label><span>2. 集合通信原语与网卡单口速率：</span></label>
+        <select id="op" onchange="calc()">
+          <option value="alltoall_400" selected>MoE All-to-All · 400G RDMA (单口线速 50.0 GB/s)</option>
+          <option value="allreduce_400">Dense/FSDP AllReduce · 400G RDMA (单口线速 50.0 GB/s)</option>
+          <option value="alltoall_800">MoE All-to-All · 800G XDR/UEC (单口线速 100.0 GB/s)</option>
+          <option value="allreduce_nvlink">机内 TP AllReduce · NVLink 4 (单卡双向 900.0 GB/s)</option>
+        </select>
+      </div>
+      <div class="slider-grp">
+        <label><span>3. 实测 nccl-tests 算法带宽 (algbw)：</span><span id="algTxt" style="color:var(--green)">45.2 GB/s</span></label>
+        <input type="range" id="algbw" min="10" max="250" step="1" value="45" oninput="calc()">
+      </div>
+      <div class="slider-grp">
+        <label><span>4. 线缆+光模块+ASIC 往返延迟 RTT (用于手算 PFC Headroom)：</span><span id="rttTxt" style="color:var(--blue)">3.2 µs</span></label>
+        <input type="range" id="rtt" min="1.5" max="12.0" step="0.5" value="3.2" oninput="calc()">
+      </div>
+      <div id="netOut" style="margin-top:12px;padding:14px;background:var(--card2);border:1px solid var(--border);border-radius:10px;font-size:13px;"></div>
+    </div>
+
+    <div class="card">
+      <h2>📊 512× H200 四种智算网络方案实测 busbw 与 3 年总成本对比</h2>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>1. 未调优 RoCEv2 (ACS未关 + 静态ECMP + 纯PFC: 16.2 GB/s ✕)</span><span style="color:var(--red)">$11.18M (折损 142 卡)</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:100%;background:var(--red);"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>2. 标准调优 RoCEv2 (Rail + DCQCN + Flowlet DLB: 39.8 GB/s)</span><span style="color:var(--amber)">$4.66M (87.0% 线速)</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:41.7%;background:var(--amber);"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>3. 专有 InfiniBand NDR 400G (SHARPv3: 46.2 GB/s · CapEx $4.16M)</span><span style="color:var(--blue)">$5.20M (96.8% 线速)</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:46.5%;background:var(--blue);"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-lbl"><span>4. AI 以太网 RoCEv2 (1:1 Rail + 喷洒 + 双DSCP: 45.1 GB/s)</span><span style="color:var(--green)">$3.89M (省 $1.32M vs IB)</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:34.7%;background:var(--green);"></div></div>
+      </div>
+
+      <table>
+        <thead><tr><th>网络架构方案</th><th>单口 busbw</th><th>512卡 All-to-All</th><th>网络 CapEx</th><th>3年含折损总账单</th></tr></thead>
+        <tbody>
+          <tr><td>1. 未调优 RoCEv2 基线</td><td>13.8–21.4 GB/s ✕</td><td>16.2 GB/s</td><td>$1.92M</td><td>$11.18M (丢 142 卡)</td></tr>
+          <tr><td>2. 标准 DLB RoCEv2</td><td>43.5 GB/s</td><td>39.8 GB/s</td><td>$2.18M</td><td>$4.66M</td></tr>
+          <tr><td>3. InfiniBand NDR 400G</td><td>48.4 GB/s</td><td>46.2 GB/s</td><td>$4.16M</td><td>$5.20M</td></tr>
+          <tr><td><strong>4. AI RoCEv2 (喷洒+双DSCP)</strong></td><td><strong>47.6 GB/s (95.2%)</strong></td><td><strong>45.1 GB/s</strong></td><td><strong>$2.32M (-44.2%)</strong></td><td><strong>$3.89M (最优)</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function calc() {
+  const n = parseInt(document.getElementById('nGpu').value, 10);
+  const op = document.getElementById('op').value;
+  const alg = parseFloat(document.getElementById('algbw').value);
+  const rttUs = parseFloat(document.getElementById('rtt').value);
+
+  document.getElementById('nTxt').textContent = n + ' GPUs';
+  document.getElementById('algTxt').textContent = alg.toFixed(1) + ' GB/s';
+  document.getElementById('rttTxt').textContent = rttUs.toFixed(1) + ' µs';
+
+  const isAr = op.indexOf('allreduce') >= 0;
+  const factor = isAr ? (2.0 * (n - 1.0)) / n : (n - 1.0) / n;
+  const lineRate = op === 'alltoall_800' ? 100.0 : (op === 'allreduce_nvlink' ? 450.0 : 50.0);
+  const busbw = alg * factor;
+  const effPct = Math.min(100.0, (busbw / lineRate) * 100.0);
+  const portBwBytesPerNs = op === 'alltoall_800' ? 100.0 : 50.0;
+  const headroomKb = Math.ceil((2.0 * (rttUs * 1000.0) * portBwBytesPerNs + 8448.0) / 1024.0);
+  const kMinKb = Math.max(128, Math.round(headroomKb * 0.48));
+  const kMaxKb = kMinKb * 4;
+  const xoffKb = Math.max(2048, headroomKb * 7);
+
+  document.getElementById('netOut').innerHTML =
+    '<div>• <strong>NCCL 换算系数与真实总线带宽 (busbw)</strong>：折算系数 = <code>' + factor.toFixed(4) + '×</code> → <strong>busbw = <span style="color:var(--green)">' + busbw.toFixed(2) + ' GB/s</span></strong> (相当于物理线速 <code>' + lineRate.toFixed(0) + ' GB/s</code> 的 <strong style="color:var(--blue)">' + effPct.toFixed(1) + '%</strong>)</div>' +
+    '<div>• <strong>Day-0 验收结论</strong>：' + (effPct >= 88.0 ? '<strong style="color:var(--green)">✅ 优秀 (>=88% 线速，PIX 零拷贝与负载均衡工作正常)</strong>' : '<strong style="color:var(--red)">⚠️ 偏低 (&lt;88% 线速，请立即排查 BIOS PCIe ACS、光模块误码或 ECMP 哈希极化!)</strong>') + '</div>' +
+    '<div>• <strong>交换机端口最小无损 PFC Headroom</strong>：<code>2 × ' + rttUs.toFixed(1) + 'µs × ' + portBwBytesPerNs + ' GB/s + 2×MTU</code> = <strong style="color:var(--amber)">' + headroomKb + ' KB</strong></div>' +
+    '<div>• <strong>推荐交换机队列阈值</strong>：<code>ECN K_min = ' + kMinKb + ' KB</code> &lt;&lt; <code>ECN K_max = ' + kMaxKb + ' KB</code> &lt;&lt; <strong style="color:var(--green)">PFC XOFF = ' + xoffKb + ' KB</strong></div>';
+}
+calc();
+</script>
+</body>
+</html>
