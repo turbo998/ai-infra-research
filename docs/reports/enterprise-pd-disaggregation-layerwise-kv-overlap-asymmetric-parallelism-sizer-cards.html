@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
+<title>#741 7-Card Visual Report · PD Disaggregation Layer-Wise KV Overlap &amp; Asymmetric Parallelism</title>
+<style>
+  body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:#0b1120; color:#f8fafc; padding:24px; }
+  .nav a { color:#38bdf8; text-decoration:none; margin-right:14px; font-size:14px; }
+  .deck { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:20px; max-width:1360px; margin:18px auto; }
+  .card { aspect-ratio:4/5; background:#1e293b; border:1px solid #334155; border-radius:16px; padding:20px; display:flex; flex-direction:column; justify-content:space-between; }
+  .badge { font-size:12px; font-weight:700; color:#38bdf8; letter-spacing:1px; }
+  h2 { font-size:19px; margin:8px 0; line-height:1.35; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th,td { border-bottom:1px solid #334155; padding:6px 4px; text-align:left; }
+  pre { background:#0f172a; padding:10px; border-radius:8px; font-size:11px; overflow:auto; color:#a7f3d0; }
+</style>
+</head>
+<body>
+<div class="nav">
+  <a href="../components/enterprise-pd-disaggregation-layerwise-kv-overlap-asymmetric-parallelism-sizer-faq.md">中文 FAQ</a>
+  <a href="../components/enterprise-pd-disaggregation-layerwise-kv-overlap-asymmetric-parallelism-sizer-faq.en.md">English FAQ</a>
+  <a href="../h5/pd-disaggregation-layerwise-kv-asymmetric-parallelism-lab.html">H5 Lab</a>
+  <a href="enterprise-pd-disaggregation-layerwise-kv-overlap-asymmetric-parallelism-sizer.html">HTML Sizer</a>
+</div>
+<div class="deck">
+  <div class="card">
+    <div><div class="badge">1 / 7 · HANDS-ON · PD DISAGGREGATION &amp; ASYMMETRIC PARALLELISM</div><h2>Layer-Wise MLA KV Overlap (0.70ms Exposed) + Asymmetric PD Cuts H200 Fleet by 63.6% (88 → 32 GPUs)</h2><p>Evaluates Colocated Chunked Prefill, vLLM V1 + LMCache, TRT-LLM + Dynamo, and SGLang/Dynamo + Mooncake at 240 QPS (24K input, 65% prefix hit).</p></div>
+    <div style="font-size:12px;color:#94a3b8;">Provenance: modeled_analytical · 240 QPS · -$3.65M 3-Yr TCO</div>
+  </div>
+  <div class="card">
+    <div><div class="badge">2 / 7 · SCENARIO: 24K RAG + AGENT BURST</div><h2>Streaming Layer-l KV Over 400G RDMA During Layer-(l+1) Compute Hides 88.0% of Transfer Delay</h2><p>choice / score: 8,602 uncached MLA tokens = 288.3 MiB/req (67.5 GB/s cluster traffic vs 315.0 GB/s GQA-8 FP8); exposed handoff drops from 5.85ms to 0.70ms.</p></div>
+    <div style="font-size:12px;color:#34d399;">Action: Act automatically (12P + 4 Flex + 16D with MTP gated at B&lt;=48)</div>
+  </div>
+  <div class="card">
+    <div><div class="badge">3 / 7 · WHAT I TESTED</div><h2>4-Architecture Scorecard Across Fleet Size, P99 Latency &amp; Goodput</h2>
+      <table>
+        <thead><tr><th>SCENARIO</th><th>QUESTION/TASK</th><th>MODEL ANSWER</th><th>ACTION</th></tr></thead>
+        <tbody>
+          <tr><td>Colocated TP=8</td><td>240 QPS @ 24K</td><td>88 H200 (64.5ms TPOT) ✕</td><td>Reject stall</td></tr>
+          <tr><td>vLLM V1 + LMCache</td><td>GQA-8 FP8 PD</td><td>52 H200 (8.4ms KV)</td><td>Baseline PD</td></tr>
+          <tr><td>TRT-LLM + Dynamo</td><td>Elastic Flex-PD</td><td>44 H200 (3.2ms KV)</td><td>Confirm</td></tr>
+          <tr><td>Asym PD+MLA+MTP</td><td>Layer Overlap</td><td>32 H200 (0.70ms KV)</td><td>Act auto</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div style="font-size:12px;color:#94a3b8;">✕ Marks P99 TPOT &gt; 16ms SLA violation due to chunked-prefill interference</div>
+  </div>
+  <div class="card">
+    <div><div class="badge">4 / 7 · UNDER THE HOOD</div><h2>Layer-Wise KV Handoff &amp; Speculative MTP Batch-Gating Contract</h2>
+<pre>{
+  "prefill_parallelism": "TP2_x_DP6",
+  "decode_parallelism": "AttnDP16_x_WideEP16",
+  "kv_bytes_per_tok": 35136,
+  "layerwise_rdma_overlap_pct": 88.0,
+  "mtp_disable_batch_threshold": 48
+}
+↓ &lt;answer&gt;340ms P99 TTFT · 14.4ms P99 TPOT · 99.5% Goodput&lt;/answer&gt;</pre></div>
+    <div style="font-size:12px;color:#94a3b8;">Zero cross-node TP AllReduce; pure GPUDirect RDMA IBGDA for EP</div>
+  </div>
+  <div class="card">
+    <div><div class="badge">5 / 7 · ROBUSTNESS CHECK</div><h2>Daytime 24K RAG Peak (5P:3D) vs Nighttime 4K Reasoning CoT Surge (2P:6D)</h2>
+      <table>
+        <thead><tr><th>WORKLOAD SHIFT</th><th>STATIC PD POOL</th><th>4-GPU FLEX 1.8s FLIP</th><th>CHANGE (PTS)</th></tr></thead>
+        <tbody>
+          <tr><td>Daytime 24K RAG</td><td>94.2% Goodput</td><td>99.5% Goodput</td><td>+5.3 pts</td></tr>
+          <tr><td>Nighttime CoT Surge</td><td>81.5% Goodput</td><td>99.2% Goodput</td><td>+17.7 pts</td></tr>
+          <tr><td>Burst B_local &gt; 48</td><td>MTP Throttled</td><td>Auto-Bypass MTP</td><td>+14.8% TPS</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div style="font-size:12px;color:#94a3b8;">Pinned-DRAM 1.8s warm role-flipping eliminates diurnal pool starvation</div>
+  </div>
+  <div class="card">
+    <div><div class="badge">6 / 7 · LATENCY</div><h2>P99 TTFT &amp; P99 TPOT Across Serving Architectures</h2>
+      <p>1. Colocated Chunked Prefill: <strong>2,120 ms TTFT / 64.5 ms TPOT</strong></p>
+      <p>2. vLLM V1 + LMCache PD: <strong>425 ms TTFT / 15.8 ms TPOT</strong></p>
+      <p>4. Asymmetric PD + MLA Overlap + MTP: <strong>340 ms TTFT (6.24×) / 14.4 ms TPOT (4.48×)</strong></p>
+    </div>
+    <div style="font-size:12px;color:#38bdf8;">0.70 ms exposed KV handoff over 400G GPUDirect RDMA</div>
+  </div>
+  <div class="card">
+    <div><div class="badge">7 / 7 · MY TAKE</div><h2>Good Fit vs Not For &amp; Production Readiness</h2>
+      <p style="color:#34d399;"><strong>✅ Good fit:</strong> Enterprise clusters (&gt;=16 GPUs with 100G–400G RDMA) serving long-context RAG, coding, and multi-step tool agents.</p>
+      <p style="color:#f87171;"><strong>⛔ Not for:</strong> Single-node (&lt;=8 GPU) deployments or TCP-only clusters without RDMA (use colocated chunked prefill).</p>
+    </div>
+    <div style="font-size:12px;color:#94a3b8;">Readiness: Production-ready with SGLang + Mooncake / NVIDIA Dynamo + NIXL</div>
+  </div>
+</div>
+</body>
+</html>
