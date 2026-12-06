@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'" />
+  <title>#792 企业级超长上下文 (128K–1M Tokens) 推理架构与 2D USP 上下文并行选型沙盘</title>
+  <style>
+    :root { --bg:#0b1020; --card:#131c33; --border:#2a3b63; --text:#e2e8f0; --muted:#94a3b8; --blue:#3b82f6; --green:#10b981; --amber:#f59e0b; --purple:#8b5cf6; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); line-height:1.65; }
+    .wrap { max-width:1200px; margin:0 auto; padding:24px 16px 64px; }
+    .hero { background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#064e3b 100%); border:1px solid var(--purple); border-radius:16px; padding:28px 24px; margin-bottom:20px; }
+    .badge { display:inline-block; background:rgba(139,92,246,.2); color:#c4b5fd; border:1px solid rgba(139,92,246,.45); padding:4px 12px; border-radius:999px; font-size:12px; font-weight:700; margin-bottom:10px; }
+    h1 { margin:0 0 10px; font-size:25px; color:#f8fafc; }
+    h2 { margin:0 0 14px; font-size:19px; color:#93c5fd; border-left:4px solid var(--blue); padding-left:10px; }
+    .nav { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
+    .btn { text-decoration:none; color:#f8fafc; background:#1e293b; border:1px solid #475569; padding:8px 14px; border-radius:8px; font-size:13px; font-weight:600; }
+    .btn.pri { background:var(--green); border-color:#059669; color:#022c22; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:14px; margin-bottom:20px; }
+    .kpi { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; }
+    .kpi .lbl { font-size:12px; color:var(--muted); }
+    .kpi .val { font-size:24px; font-weight:800; margin:4px 0; color:#6ee7b7; }
+    .kpi .sub { font-size:12px; color:#cbd5e1; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:20px; margin-bottom:20px; }
+    .controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; margin-bottom:18px; }
+    .ctrl { background:#0f172a; border:1px solid #334155; border-radius:10px; padding:12px; }
+    .ctrl label { display:flex; justify-content:space-between; font-size:13px; font-weight:600; color:#cbd5e1; margin-bottom:6px; }
+    input[type=range], select { width:100%; accent-color:var(--green); background:#1e293b; color:#f8fafc; border:1px solid #475569; border-radius:6px; padding:6px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+    th, td { border:1px solid var(--border); padding:10px; text-align:left; }
+    th { background:#0f172a; color:#93c5fd; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <span class="badge">🎓 AI Infra H5 精读 (#792) · 128K–1M 超长上下文推理架构与 2D USP 上下文并行沙盘</span>
+    <h1>攻克二次方 Prefill 算力爆炸与 81.9GB 单请求 KV 显存墙：MLA / 混合线性注意力 × 2D USP (机内 Ulysses=8 × 跨机 Ring=2)</h1>
+    <p style="margin:0;color:#e0e7ff;font-size:14px;">针对 <strong>120 QPS @ 256K 平均上下文（峰值 1M）</strong>：将单请求 KV 从 <strong>81.92 GB 压至 9.00 GB (MLA) / 2.40 GB (3:1 混合注意力)</strong>，256K 首字 TTFT 从 <strong>14,800ms 压至 1,120ms (快 13.2×)</strong>，集群从 <strong>192× H200 缩减至 64× H200 (3 年净省 $1,008.0万 / -66.7%)</strong>。</p>
+    <div class="nav">
+      <a class="btn pri" href="../components/enterprise-long-context-128k-1m-ring-ulysses-mla-hybrid-attention-sizer-faq.md">📖 中文 FAQ 全文</a>
+      <a class="btn" href="../components/enterprise-long-context-128k-1m-ring-ulysses-mla-hybrid-attention-sizer-faq.en.md">🌐 English Guide</a>
+      <a class="btn" href="../reports/enterprise-long-context-128k-1m-ring-ulysses-mla-hybrid-attention-sizer.html">🧮 独立 Sizer</a>
+      <a class="btn" href="../reports/enterprise-long-context-128k-1m-ring-ulysses-mla-hybrid-attention-sizer-cards.html">🃏 7-Card 评测报告</a>
+      <a class="btn" href="index.html">🏠 返回 H5 精学馆首页</a>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="kpi"><div class="lbl">单条 256K 请求 KV 显存压缩</div><div class="val">81.9 ➔ 9.0 GB</div><div class="sub">DeepSeek MLA FP8 省 -89.0% (3:1混合省 -97.1% 至 2.4GB)</div></div>
+    <div class="kpi"><div class="lbl">2D USP (8×2) 256K 首字 TTFT</div><div class="val">1,120 ms (13.2×)</div><div class="sub">机内 NVLink Ulysses=8 × 跨机 RDMA ZigZag Ring=2</div></div>
+    <div class="kpi"><div class="lbl">120 QPS @ 256K 所需集群卡数</div><div class="val">192 ➔ 64× H200</div><div class="sub">48P:16D 分离部署 · 少买 128 张 H200 (-66.7%)</div></div>
+    <div class="kpi"><div class="lbl">3 年总拥有成本净节省</div><div class="val">$1,008.0万 (-66.7%)</div><div class="sub">$504.0万 vs 标准 GQA 基线 $1,512.0万</div></div>
+  </div>
+
+  <div class="card">
+    <h2>🧮 交互式 128K–1M 超长上下文 KV 显存、二次方 Prefill TTFT 与 2D USP 算卡工作台</h2>
+    <div class="controls">
+      <div class="ctrl">
+        <label><span>序列长度 L (K Tokens)</span><span id="ctxVal">256 K</span></label>
+        <input type="range" id="ctx" min="64" max="1024" step="64" value="256" oninput="calc()" />
+      </div>
+      <div class="ctrl">
+        <label><span>注意力与 KV 架构</span></label>
+        <select id="attn" onchange="calc()">
+          <option value="gqa16">标准 GQA-8 (FP16 · 320 KB/tok)</option>
+          <option value="gqa8">标准 GQA-8 (FP8 · 160 KB/tok)</option>
+          <option value="mla" selected>DeepSeek MLA (FP8 · 35.16 KB/tok) ✅</option>
+          <option value="hybrid">3:1 混合线性 Mamba + MLA (9.38 KB/tok) 🚀</option>
+        </select>
+      </div>
+      <div class="ctrl">
+        <label><span>上下文并行拓扑 (CP=16)</span></label>
+        <select id="cp" onchange="calc()">
+          <option value="none">无 CP (单机 TP=8 硬算)</option>
+          <option value="ulysses">跨机纯 Ulysses (CP=16 · All-to-All 阻塞)</option>
+          <option value="ring">跨机纯 Ring Attention (CP=16 · 15跳环网)</option>
+          <option value="usp" selected>2D USP (机内 Ulysses=8 × 跨机 ZigZag Ring=2) ✅</option>
+        </select>
+      </div>
+      <div class="ctrl">
+        <label><span>并发请求率 (QPS)</span><span id="qpsVal">120 QPS</span></label>
+        <input type="range" id="qps" min="20" max="300" step="10" value="120" oninput="calc()" />
+      </div>
+    </div>
+    <div class="grid" id="liveOut"></div>
+  </div>
+
+  <div class="card">
+    <h2>📊 四大长上下文并行架构全维度对比表（120 QPS @ 256K 平均上下文）</h2>
+    <table>
+      <thead>
+        <tr><th>对比维度</th><th>A. GQA FP16 + TP=8</th><th>B. GQA FP8 + 纯 Ulysses=16</th><th>C. MLA FP8 + 纯 Ring=16</th><th>D. MLA/混合 + 2D USP (8×2) ✅</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>单条 256K / 1M KV 显存</strong></td><td>81.92 GB / 327.68 GB (OOM)</td><td>40.96 GB / 163.84 GB</td><td>9.00 GB / 36.00 GB</td><td><strong>9.00 GB (MLA) / 2.40 GB (混合)</strong></td></tr>
+        <tr><td><strong>256K Prefill 有效 MFU</strong></td><td>31.0%</td><td>46.5% (跨机 All-to-All 受限)</td><td>64.2% (16跳细粒度损耗)</td><td><strong>86.8% (NVLink + 1跳 RDMA 重叠)</strong></td></tr>
+        <tr><td><strong>256K P99 TTFT / P99 ITL</strong></td><td>14,800ms / 42.0ms ❌</td><td>4,850ms / 24.5ms ❌</td><td>2,180ms / 11.8ms ⚠️</td><td><strong>1,120ms ✅ / 9.2ms ✅</strong></td></tr>
+        <tr><td><strong>所需集群规模与 3 年 TCO</strong></td><td>192× H200 ($1,512.0万)</td><td>144× H200 ($1,134.0万)</td><td>96× H200 ($756.0万)</td><td><strong>64× H200 ($504.0万 · 省 $1,008万)</strong></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+function calc() {
+  const ctxK = parseInt(document.getElementById('ctx').value, 10);
+  const attn = document.getElementById('attn').value;
+  const cp = document.getElementById('cp').value;
+  const qps = parseInt(document.getElementById('qps').value, 10);
+
+  document.getElementById('ctxVal').textContent = ctxK + ' K';
+  document.getElementById('qpsVal').textContent = qps + ' QPS';
+
+  const kbPerTokMap = { gqa16: 320.0, gqa8: 160.0, mla: 35.15625, hybrid: 9.375 };
+  const flopsFactorMap = { gqa16: 1.0, gqa8: 0.85, mla: 0.72, hybrid: 0.286 };
+  const cpSpeedupMap = { none: 1.0, ulysses: 3.05, ring: 6.79, usp: 13.21 };
+
+  const kvGb = (ctxK * 1024 * kbPerTokMap[attn]) / (1024 * 1024);
+  const ratioL = ctxK / 256.0;
+  const quadScale = 0.18 * ratioL + 0.82 * (ratioL * ratioL);
+  const ttftMs = Math.round((14800.0 * quadScale * (flopsFactorMap[attn] / 0.72)) / cpSpeedupMap[cp]);
+  const itlMs = (9.2 * (kvGb / 9.0) * (cp === 'none' ? 1.4 : 1.0)).toFixed(1);
+
+  const baseGpus = 64.0 * (qps / 120.0) * quadScale * (flopsFactorMap[attn] / 0.72) * (13.21 / cpSpeedupMap[cp]);
+  const gpus = Math.max(16, Math.ceil(baseGpus / 16.0) * 16);
+  const tcoM = gpus * 0.07875;
+
+  document.getElementById('liveOut').innerHTML = `
+    <div class="kpi"><div class="lbl">单条 ${ctxK}K 请求 KV 显存</div><div class="val">${kvGb.toFixed(2)} GB</div><div class="sub">${kbPerTokMap[attn].toFixed(1)} KB / Token</div></div>
+    <div class="kpi"><div class="lbl">${ctxK}K 首字延迟 (P99 TTFT)</div><div class="val">${ttftMs.toLocaleString()} ms</div><div class="sub">二次方注意力缩放系数: ${quadScale.toFixed(2)}×</div></div>
+    <div class="kpi"><div class="lbl">解码每词延迟 (P99 ITL)</div><div class="val">${itlMs} ms</div><div class="sub">${(1000/parseFloat(itlMs)).toFixed(1)} Tokens/s / 用户</div></div>
+    <div class="kpi"><div class="lbl">承载 ${qps} QPS 所需集群与 3年 TCO</div><div class="val">${gpus}× H200</div><div class="sub">3年总 TCO: $${(tcoM*100).toFixed(1)}万 ($${tcoM.toFixed(2)}M)</div></div>
+  `;
+}
+calc();
+</script>
+</body>
+</html>
