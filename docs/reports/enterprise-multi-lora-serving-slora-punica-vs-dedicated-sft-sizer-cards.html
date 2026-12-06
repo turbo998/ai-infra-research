@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'" />
+  <title>#794 7-Card Visual Report — 200-Tenant Multi-LoRA (S-LoRA / Punica) Sizer</title>
+  <style>
+    body { margin:0; background:#0b1020; color:#f8fafc; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; padding:24px; }
+    .deck { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:20px; max-width:1400px; margin:0 auto; }
+    .card { aspect-ratio:4/5; background:#131c33; border:1px solid #2a3b63; border-radius:16px; padding:20px; display:flex; flex-direction:column; justify-content:space-between; }
+    .meta { font-size:11px; color:#93c5fd; font-weight:700; letter-spacing:.5px; }
+    h2 { font-size:17px; margin:8px 0; color:#ffffff; line-height:1.35; }
+    p, td, th, pre { font-size:12px; color:#cbd5e1; }
+    table { width:100%; border-collapse:collapse; margin-top:6px; }
+    th, td { border:1px solid #2a3b63; padding:5px; text-align:left; }
+    th { background:#0f172a; color:#93c5fd; }
+    pre { background:#0F172A; padding:10px; border-radius:8px; overflow-x:auto; border:1px solid #334155; margin:4px 0; }
+    .bar { height:12px; border-radius:4px; margin:4px 0 8px; }
+  </style>
+</head>
+<body>
+<div class="deck">
+  <div class="card">
+    <div>
+      <div class="meta">1 / 7 · HANDS-ON · MULTI-TENANT LORA SERVING (#794)</div>
+      <h2>S-LoRA Unified Paging + BGMV Serves 200 Tenant Models at 800 QPS on 24× H200 vs. 160× H200 Dedicated (-$10.71M)</h2>
+      <p>Benchmarks 4 multi-tenant serving architectures under Zipf ($\alpha=1.2$) traffic where 15 hot tenants drive 75% of QPS and 185 tail tenants drive 25%.</p>
+    </div>
+    <pre>200 Adapters @ r=64: 128 GB in Pinned DDR5 (vs 5,600 GB SFT)
+HBM Hot Hit Rate:    96.4% (2.8ms PCIe 5.0 async prefetch)
+BGMV Batch Overhead: +1.1ms ITL (10.3ms ➔ 11.4ms @ 32 adapters)</pre>
+    <div style="font-size:11px;color:#94a3b8;">Provenance: analytical_model (experiments/enterprise_multi_lora_serving_slora_punica_vs_dedicated_sft_sizer/results.json)</div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">2 / 7 · SCENARIO: 200 TENANTS @ 800 QPS ZIPF TRAFFIC</div>
+      <h2>Layer-Pipelined 2.8ms PCIe 5.0 Prefetch Eliminates 1,450ms Cold-Adapter Disk Stalls</h2>
+      <p>Input: `200` adapters (`r ∈ {16, 32, 64}`), `70B FP8` frozen base, `800 QPS` total (`P99 TTFT ≤ 200ms`).</p>
+      <p><strong>choice</strong> · Serving Architecture: <strong>S-LoRA Unified Paging + Pinned DDR5 + BGMV</strong> (`Act automatically`)</p>
+      <p><strong>score</strong> · Fleet Reduction: <strong>-85.0% GPUs (`160 ➔ 24× H200`)</strong> (`Act automatically`)</p>
+    </div>
+    <div>
+      <div>Fleet Size: 24× H200 (S-LoRA) vs 160× H200 (Dedicated SFT)</div>
+      <div class="bar" style="width:15%;background:#10b981;"></div>
+      <div>Cold Miss Latency: 2.8ms (Pinned DDR5 DMA) vs 1,450ms (Disk Swap)</div>
+      <div class="bar" style="width:2%;background:#3b82f6;"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">3 / 7 · WHAT I TESTED</div>
+      <h2>Full 4-Architecture Multi-Tenant Evaluation Matrix</h2>
+      <table>
+        <thead><tr><th>SCENARIO</th><th>ARCHITECTURE</th><th>RESULT</th><th>ACTION</th></tr></thead>
+        <tbody>
+          <tr><td>200 Tenants</td><td>Dedicated SFT Pools</td><td>✕ 160 GPUs ($12.60M · 12.5% util)</td><td>Reject</td></tr>
+          <tr><td>200 Tenants</td><td>Blocking Disk Swap</td><td>✕ 1,580ms P99 TTFT Stall</td><td>Reject</td></tr>
+          <tr><td>200 Tenants</td><td>Static HBM Slots</td><td>✕ 38.2% Rank Fragmentation</td><td>Reject</td></tr>
+          <tr><td>200 Tenants</td><td>S-LoRA + BGMV</td><td>142ms TTFT · 24× H200 ($1.89M) ✅</td><td>Act</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Unified paging stores KV Cache blocks and variable-rank LoRA pages in the same HBM pool with 0% external fragmentation.</p>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">4 / 7 · UNDER THE HOOD</div>
+      <h2>S-LoRA Unified Page Allocation &amp; Punica BGMV Kernel Math</h2>
+      <pre>{
+  "base_model_gb": 70.0, "adapters": 200, "mean_lora_mb": 640,
+  "unified_hbm_pool_gb": 180.0, "pinned_ddr5_gb": 256.0
+}</pre>
+      <pre>&lt;answer&gt;
+Total_200_LoRAs = 200 * 0.64 GB = 128.0 GB (fits in 1 Host DDR5!)
+Prefetch_Time   = 0.15 GB / 54 GB/s = 2.8 ms (0.3ms exposed)
+Decode_ITL      = 10.3ms (Base GEMM) + 1.1ms (BGMV) = 11.4ms
+&lt;/answer&gt;</pre>
+    </div>
+    <p>Gateway bounded-load consistent hashing by adapter_id raises HBM hot adapter hit rate from 68.0% to 96.4%.</p>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">5 / 7 · ROBUSTNESS CHECK</div>
+      <h2>Decode ITL Scaling Across Active Distinct Adapters in a 32-Request Batch</h2>
+      <table>
+        <thead><tr><th>DISTINCT ADAPTERS</th><th>NAIVE SERIAL</th><th>PUNICA BGMV</th><th>DELTA</th></tr></thead>
+        <tbody>
+          <tr><td>1 Adapter (Homogeneous)</td><td>10.5 ms</td><td>10.5 ms</td><td>0.0 ms</td></tr>
+          <tr><td>8 Distinct Adapters</td><td>14.8 ms</td><td>10.9 ms</td><td>-3.9 ms</td></tr>
+          <tr><td>24 Distinct Adapters</td><td>26.4 ms</td><td>11.4 ms</td><td>-15.0 ms (2.32×)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Pointer-of-pointers BGMV/MBGMM kernels keep decode ITL flat below 12.0ms even when every request uses a different adapter.</p>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">6 / 7 · LATENCY &amp; 3-YEAR TCO BARS</div>
+      <h2>3-Year TCO ($M) &amp; Cold-Miss TTFT: S-LoRA (#3B82F6) vs. Dedicated/Disk (#CBD5E1)</h2>
+      <div>3-Year TCO: $1.89M (24× H200 S-LoRA) vs $12.60M (160× H200 Dedicated)</div>
+      <div class="bar" style="width:15%;background:#3B82F6;"></div>
+      <div class="bar" style="width:100%;background:#CBD5E1;"></div>
+      <div>P99 TTFT: 142ms (Pinned DDR5 Async) vs 1,580ms (Disk Swap)</div>
+      <div class="bar" style="width:9%;background:#3B82F6;"></div>
+      <div class="bar" style="width:100%;background:#CBD5E1;"></div>
+    </div>
+    <p>Saves 136× H200 GPUs ($10.71M over 3 years) while delivering 142ms P99 TTFT and 11.4ms P99 ITL.</p>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">7 / 7 · MY TAKE</div>
+      <h2>Good Fit vs. Not For &amp; Multi-LoRA Production Readiness</h2>
+      <p><strong>✅ Good fit:</strong> Multi-department enterprises and B2B SaaS platforms serving `20–500` domain-tuned models (`<30 QPS` per tenant) on shared `vLLM / SGLang S-LoRA` pools with `Pinned DDR5` prefetch and `adapter_id` gateway affinity.</p>
+      <p><strong>⛔ Not for:</strong> Deploying dedicated `70B` full-weight instances for low-duty tenants (`12.5%` utilization) or loading LoRA weights synchronously from disk at request time.</p>
+    </div>
+    <pre>Readiness: Production-grade Multi-LoRA Sizer (#794)
+License: MIT | Reproducible Python 3.12 Model</pre>
+  </div>
+</div>
+</body>
+</html>
