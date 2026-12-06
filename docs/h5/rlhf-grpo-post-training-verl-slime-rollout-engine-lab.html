@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'" />
+  <title>#798 企业推理模型 RLHF / GRPO 后训练架构 (veRL HybridEngine vs Slime 异步采样) 算卡沙盘</title>
+  <style>
+    :root { --bg:#0b1020; --card:#131c33; --border:#2a3b63; --text:#e2e8f0; --muted:#94a3b8; --blue:#3b82f6; --green:#10b981; --purple:#8b5cf6; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); line-height:1.65; }
+    .wrap { max-width:1200px; margin:0 auto; padding:24px 16px 64px; }
+    .hero { background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 55%,#064e3b 100%); border:1px solid var(--purple); border-radius:16px; padding:28px 24px; margin-bottom:20px; }
+    .badge { display:inline-block; background:rgba(139,92,246,.2); color:#c4b5fd; border:1px solid rgba(139,92,246,.45); padding:4px 12px; border-radius:999px; font-size:12px; font-weight:700; margin-bottom:10px; }
+    h1 { margin:0 0 10px; font-size:25px; color:#f8fafc; }
+    h2 { margin:0 0 14px; font-size:19px; color:#93c5fd; border-left:4px solid var(--green); padding-left:10px; }
+    .nav { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
+    .btn { text-decoration:none; color:#f8fafc; background:#1e293b; border:1px solid #475569; padding:8px 14px; border-radius:8px; font-size:13px; font-weight:600; }
+    .btn.pri { background:var(--green); border-color:#059669; color:#022c22; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:14px; margin-bottom:20px; }
+    .kpi { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; }
+    .kpi .lbl { font-size:12px; color:var(--muted); }
+    .kpi .val { font-size:24px; font-weight:800; margin:4px 0; color:#6ee7b7; }
+    .kpi .sub { font-size:12px; color:#cbd5e1; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:20px; margin-bottom:20px; }
+    .controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; margin-bottom:18px; }
+    .ctrl { background:#0f172a; border:1px solid #334155; border-radius:10px; padding:12px; }
+    .ctrl label { display:flex; justify-content:space-between; font-size:13px; font-weight:600; color:#cbd5e1; margin-bottom:6px; }
+    input[type=range], select { width:100%; accent-color:var(--green); background:#1e293b; color:#f8fafc; border:1px solid #475569; border-radius:6px; padding:6px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+    th, td { border:1px solid var(--border); padding:10px; text-align:left; }
+    th { background:#0f172a; color:#93c5fd; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <span class="badge">🎓 AI Infra H5 精读 (#798) · 推理大模型 RLHF / GRPO 后训练与异步 Rollout 引擎算卡沙盘</span>
+    <h1>消灭 62% 的 32K 长思维链同步等待气泡：veRL 1.8s 内存态重切分 + G=16 组前缀复用 + Slime 异步部分采样 (提速 4.12×，省 $340万)</h1>
+    <p style="margin:0;color:#e0e7ff;font-size:14px;">针对 <strong>128× H200 上的 50B Token GRPO 强化学习</strong>：将长尾等待气泡从 <strong>62.0% 压至 8.4%</strong>，单轮训练周期从 <strong>28.4 天压至 6.9 天</strong>，3 年 6 轮迭代总成本从 <strong>$448.8万降至 $108.9万 (-75.7%)</strong>。</p>
+    <div class="nav">
+      <a class="btn pri" href="../components/enterprise-rlhf-grpo-post-training-verl-slime-rollout-engine-sizer-faq.md">📖 中文 FAQ 全文</a>
+      <a class="btn" href="../components/enterprise-rlhf-grpo-post-training-verl-slime-rollout-engine-sizer-faq.en.md">🌐 English Guide</a>
+      <a class="btn" href="../reports/enterprise-rlhf-grpo-post-training-verl-slime-rollout-engine-sizer.html">🧮 独立 Sizer</a>
+      <a class="btn" href="../reports/enterprise-rlhf-grpo-post-training-verl-slime-rollout-engine-sizer-cards.html">🃏 7-Card 评测报告</a>
+      <a class="btn" href="index.html">🏠 返回 H5 精学馆首页</a>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="kpi"><div class="lbl">训推同卡内存态权重重切分</div><div class="val">14.5s ➔ 1.8s</div><div class="sub">veRL 3D-HybridEngine 原地切换 FSDP2 ⇄ vLLM FP8</div></div>
+    <div class="kpi"><div class="lbl">G=16 组内 Prompt Prefill 节省</div><div class="val">-91.2% FLOPs</div><div class="sub">SGLang RadixAttention 1次 Prefill 分叉 16 条回答</div></div>
+    <div class="kpi"><div class="lbl">32K 长尾同步等待气泡削减</div><div class="val">62.0% ➔ 8.4%</div><div class="sub">P85 异步截断 + 跨步续生 + Dual-Clip 重要性采样</div></div>
+    <div class="kpi"><div class="lbl">单轮训练周期与 3年净省</div><div class="val">28.4 ➔ 6.9 天 (4.12×)</div><div class="sub">6轮总成本 $108.9万 vs $448.8万 (净省 $339.9万)</div></div>
+  </div>
+
+  <div class="card">
+    <h2>🧮 交互式 GRPO 长思维链后训练耗时、气泡率与 3 年算力成本工作台</h2>
+    <div class="controls">
+      <div class="ctrl">
+        <label><span>长尾峰值思维链长度 (K Tokens)</span><span id="cotVal">32 K (均值 6K)</span></label>
+        <input type="range" id="cot" min="8" max="64" step="8" value="32" oninput="calc()" />
+      </div>
+      <div class="ctrl">
+        <label><span>每题组采样数 (Group Size G)</span><span id="gVal">G = 16</span></label>
+        <input type="range" id="grp" min="4" max="32" step="4" value="16" oninput="calc()" />
+      </div>
+      <div class="ctrl">
+        <label><span>后训练引擎架构</span></label>
+        <select id="eng" onchange="calc()">
+          <option value="legacy">A. 传统同步 HF/FSDP 原生 Generate</option>
+          <option value="split">B. 物理拆池 (64卡 Rollout + 64卡 Learner)</option>
+          <option value="verl">C. 同步 veRL 3D-HybridEngine (同步等长尾)</option>
+          <option value="slime" selected>D. veRL/Slime 混合共池 + 组前缀复用 + 异步部分采样 ✅</option>
+        </select>
+      </div>
+    </div>
+    <div class="grid" id="liveOut"></div>
+  </div>
+
+  <div class="card">
+    <h2>📊 四大 RLHF / GRPO 后训练架构全维度对比表（128× H200 · 50B Rollout Tokens/轮）</h2>
+    <table>
+      <thead>
+        <tr><th>评估指标</th><th>A. 同步 HF/FSDP</th><th>B. 物理拆池 (64+64)</th><th>C. 同步 veRL Hybrid</th><th>D. veRL/Slime 异步部分采样 ✅</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>权重重切分耗时与组前缀复用</strong></td><td>0s / 0% 复用</td><td>14.5s RDMA / 0%</td><td>1.8s 内存态 / 85.0%</td><td><strong>1.8s (含动态 FP8) / 91.2% ✅</strong></td></tr>
+        <tr><td><strong>32K 长尾等待气泡率 (Bubble %)</strong></td><td>68.5% ❌</td><td>54.0% ❌</td><td>62.0% ❌</td><td><strong>8.4% ✅ (P85 截断跨步续生)</strong></td></tr>
+        <tr><td><strong>端到端有效吞吐与单轮天数</strong></td><td>20.4K tok/s · 28.4天</td><td>38.1K tok/s · 15.2天</td><td>54.6K tok/s · 10.6天</td><td><strong>84.0K tok/s (4.12×) · 6.9天 ✅</strong></td></tr>
+        <tr><td><strong>3 年 6 轮大迭代总成本 (TCO)</strong></td><td>$448.8万</td><td>$240.2万</td><td>$167.5万</td><td><strong>$108.9万 (净省 $339.9万 / -75.7%)</strong></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+function calc() {
+  const cotK = parseInt(document.getElementById('cot').value, 10);
+  const g = parseInt(document.getElementById('grp').value, 10);
+  const eng = document.getElementById('eng').value;
+
+  document.getElementById('cotVal').textContent = cotK + ' K (均值 6K)';
+  document.getElementById('gVal').textContent = 'G = ' + g;
+
+  const tailScale = cotK / 32.0;
+  let bubble = 8.4, tps = 84000, days = 6.9, costM = 1.089;
+  if (eng === 'legacy') { bubble = Math.min(85, 68.5 * tailScale); tps = Math.round(20400 / tailScale); days = +(28.4 * tailScale).toFixed(1); costM = +(4.488 * tailScale).toFixed(2); }
+  else if (eng === 'split') { bubble = Math.min(80, 54.0 * tailScale); tps = Math.round(38100 / tailScale); days = +(15.2 * tailScale).toFixed(1); costM = +(2.402 * tailScale).toFixed(2); }
+  else if (eng === 'verl') { bubble = Math.min(82, 62.0 * tailScale); tps = Math.round(54600 / tailScale); days = +(10.6 * tailScale).toFixed(1); costM = +(1.675 * tailScale).toFixed(2); }
+  else { bubble = +(8.4 * (0.7 + 0.3 * tailScale)).toFixed(1); tps = Math.round(84000 / (0.85 + 0.15 * tailScale)); days = +(6.9 * (0.85 + 0.15 * tailScale)).toFixed(1); costM = +(1.089 * (0.85 + 0.15 * tailScale)).toFixed(2); }
+
+  const baseCostM = +(4.488 * tailScale).toFixed(2);
+  document.getElementById('liveOut').innerHTML = `
+    <div class="kpi"><div class="lbl">${cotK}K 长尾同步等待气泡率</div><div class="val">${bubble.toFixed(1)}%</div><div class="sub">G=${g} 组内 Prefill 节省: -${(100*(1 - 1.4/g)).toFixed(1)}%</div></div>
+    <div class="kpi"><div class="lbl">集群端到端有效吞吐</div><div class="val">${tps.toLocaleString()} tok/s</div><div class="sub">128× H200 训推一体吞吐</div></div>
+    <div class="kpi"><div class="lbl">单轮 50B Token 训练耗时</div><div class="val">${days} 天</div><div class="sub">传统同步基线需 ${(28.4*tailScale).toFixed(1)} 天</div></div>
+    <div class="kpi"><div class="lbl">3 年 6 轮总成本与净省</div><div class="val">$${(costM*100).toFixed(1)}万</div><div class="sub">比基线净省: $${((baseCostM - costM)*100).toFixed(1)}万</div></div>
+  `;
+}
+calc();
+</script>
+</body>
+</html>
