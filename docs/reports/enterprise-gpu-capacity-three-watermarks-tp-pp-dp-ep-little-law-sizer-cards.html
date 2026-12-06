@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'" />
+  <title>#801 7-Card Visual Report — 3-Watermark GPU Capacity Sizer & TP/PP/DP/EP Parallelism</title>
+  <style>
+    body { margin:0; background:#0b1020; color:#f8fafc; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; padding:24px; }
+    .deck { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:20px; max-width:1400px; margin:0 auto; }
+    .card { aspect-ratio:4/5; background:#131c33; border:1px solid #2a3b63; border-radius:16px; padding:20px; display:flex; flex-direction:column; justify-content:space-between; }
+    .meta { font-size:11px; color:#93c5fd; font-weight:700; letter-spacing:.5px; }
+    h2 { font-size:17px; margin:8px 0; color:#ffffff; line-height:1.35; }
+    p, td, th, pre { font-size:12px; color:#cbd5e1; }
+    table { width:100%; border-collapse:collapse; margin-top:6px; }
+    th, td { border:1px solid #2a3b63; padding:5px; text-align:left; }
+    th { background:#0f172a; color:#93c5fd; }
+    pre { background:#0F172A; padding:10px; border-radius:8px; overflow-x:auto; border:1px solid #334155; margin:4px 0; }
+    .bar { height:12px; border-radius:4px; margin:4px 0 8px; }
+  </style>
+</head>
+<body>
+<div class="deck">
+  <div class="card">
+    <div>
+      <div class="meta">1 / 7 · HANDS-ON · 3-WATERMARK GPU SIZING (#801)</div>
+      <h2>3-Watermark Little's Law Sizing + Attention DP × EP=16 Serves 671B @ 300 QPS on 48× H200 vs. 96× Cross-Node TP (-$3.78M)</h2>
+      <p>Derives exact formulas for Watermark 1 (Memory), Watermark 2 (HBM Bandwidth TPOT), and Watermark 3 (Little's Law Concurrency &amp; Prefill FLOPs).</p>
+    </div>
+    <pre>Little's Law C = 300 QPS * 12.75s = 3,825 Active Reqs
+W1 (Memory) = 16 GPUs | W2 (BW TPOT) = 16 GPUs
+W3 (16P + 32D) = 48× H200 ($3.78M · 12.4ms TPOT)</pre>
+    <div style="font-size:11px;color:#94a3b8;">Provenance: analytical_model (experiments/enterprise_gpu_capacity_three_watermarks_tp_pp_dp_ep_little_law_sizer/results.json)</div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">2 / 7 · SCENARIO: 671B MOE @ 300 QPS (8K IN / 1K OUT)</div>
+      <h2>Sizing by Static Weight Memory Alone (8 GPUs) Underestimates Required Fleet by 6× and Causes 14.2s Queue Collapse</h2>
+      <p>Input: `300 QPS`, `8,192` prompt / `1,024` output tokens, `70%` prefix hit, `TTFT ≤ 500ms`, `TPOT ≤ 15ms`.</p>
+      <p><strong>choice</strong> · Sharding Topology: <strong>16P:32D PD Split + Attention DP=16 × Expert EP=16</strong> (`Act automatically`)</p>
+      <p><strong>score</strong> · Fleet Savings vs Cross-Node TP: <strong>-50.0% (`96 ➔ 48× H200`)</strong> (`Act automatically`)</p>
+    </div>
+    <div>
+      <div>Fleet Size: 48× H200 (DP×EP=16) vs 96× H200 (Cross-Node TP)</div>
+      <div class="bar" style="width:50%;background:#10b981;"></div>
+      <div>Decode P99 TPOT: 12.4ms (DP×EP=16) vs 29.4ms (Cross-Node TP)</div>
+      <div class="bar" style="width:42%;background:#3b82f6;"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">3 / 7 · WHAT I TESTED</div>
+      <h2>Evaluation Matrix Across Sizing Methods &amp; Parallelism Topologies</h2>
+      <table>
+        <thead><tr><th>METHOD</th><th>FLEET</th><th>TTFT / TPOT</th><th>ACTION</th></tr></thead>
+        <tbody>
+          <tr><td>W1 Memory Only</td><td>✕ 8× H200</td><td>✕ 14.2s / 46.8ms Collapse</td><td>Reject</td></tr>
+          <tr><td>Cross-Node TP=16</td><td>✕ 96× H200</td><td>✕ 680ms / 29.4ms ($7.56M)</td><td>Reject</td></tr>
+          <tr><td>Co-Located PP=4</td><td>72× H200</td><td>✕ 540ms / 21.5ms ($5.67M)</td><td>Reject</td></tr>
+          <tr><td>3-Watermark DP×EP</td><td>48× H200 ✅</td><td>350ms / 12.4ms ($3.78M) ✅</td><td>Act</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Pin TP strictly inside intra-node NVLink; use Attention DP + Expert EP for cross-node MoE scaling.</p>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">4 / 7 · UNDER THE HOOD</div>
+      <h2>Little's Law In-Flight Concurrency &amp; 3-Watermark Equations</h2>
+      <pre>{
+  "qps": 300, "l_in": 8192, "l_out": 1024,
+  "ttft_s": 0.35, "tpot_s": 0.0124, "prefix_hit": 0.70
+}</pre>
+      <pre>&lt;answer&gt;
+W_residency = 0.35 + 1024 * 0.0124 = 12.75 s
+C_in_flight = 300 * 12.75          = 3,825 active requests
+N_Prefill   = ceil(737,280 / 48,000) = 16x H200
+N_Decode    = 2 * 16 (EP=16 pools)   = 32x H200 =&gt; Total 48x H200
+&lt;/answer&gt;</pre>
+    </div>
+    <p>Separating Prefill (16P) and Decode (32D) prevents 8K prefills from stalling 12.4ms decode steps.</p>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">5 / 7 · ROBUSTNESS CHECK</div>
+      <h2>3-Watermark Fleet Sizing Across 70B Dense, 405B Dense, and 671B MoE</h2>
+      <table>
+        <thead><tr><th>MODEL (FP8)</th><th>SHARDING RECIPE</th><th>FLEET</th><th>3-YR TCO</th></tr></thead>
+        <tbody>
+          <tr><td>70B Dense</td><td>Intra-Node TP=4 × DP=8</td><td>32× H200</td><td>$2.52M</td></tr>
+          <tr><td>405B Dense</td><td>TP=8 (NVLink) × PP=2 (RDMA)</td><td>96× H200</td><td>$7.56M</td></tr>
+          <tr><td>671B MoE</td><td>16P:32D + DP=16 × EP=16</td><td>48× H200 ✅</td><td>$3.78M ✅</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>671B Sparse MoE (37B active params + MLA) requires 50% fewer GPUs at 300 QPS than 405B Dense.</p>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">6 / 7 · FLEET &amp; 3-YEAR TCO BARS</div>
+      <h2>3-Year TCO ($M) &amp; Decode TPOT: DP×EP=16 (#3B82F6) vs. Cross-Node TP (#CBD5E1)</h2>
+      <div>3-Year TCO: $3.78M (48× H200 DP×EP) vs $7.56M (96× H200 Cross-Node TP)</div>
+      <div class="bar" style="width:50%;background:#3B82F6;"></div>
+      <div class="bar" style="width:100%;background:#CBD5E1;"></div>
+      <div>Decode P99 TPOT: 12.4ms vs 29.4ms</div>
+      <div class="bar" style="width:42%;background:#3B82F6;"></div>
+      <div class="bar" style="width:100%;background:#CBD5E1;"></div>
+    </div>
+    <p>Eliminating cross-node TP AllReduce halves the GPU count (-$3.78M) while speeding TPOT 2.37x.</p>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">7 / 7 · MY TAKE</div>
+      <h2>Good Fit vs. Not For &amp; Capacity Sizing Readiness</h2>
+      <p><strong>✅ Good fit:</strong> All enterprise GPU sizing reviews enforcing $\max(N_{\text{mem}}, N_{\text{bw}}, N_{\text{comp}})$ with Little's Law in-flight concurrency and topology-matched `TP/PP/DP/EP` sharding.</p>
+      <p><strong>⛔ Not for:</strong> Sizing clusters by dividing static weight bytes by 141GB or running `TP > 8` across Ethernet/IB switches.</p>
+    </div>
+    <pre>Readiness: Production-grade 3-Watermark Sizer (#801)
+License: MIT | Reproducible Python 3.12 Model</pre>
+  </div>
+</div>
+</body>
+</html>

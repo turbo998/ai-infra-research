@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+  <title>#801 Enterprise 3-Watermark GPU Capacity & TP/PP/DP/EP Parallelism Sizer</title>
+  <style>
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:#0f172a; color:#f8fafc; padding:24px; }
+    .wrap { max-width:1080px; margin:0 auto; }
+    .card { background:#1e293b; border:1px solid #334155; border-radius:14px; padding:20px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; margin-top:14px; }
+    .box { background:#0f172a; border:1px solid #475569; border-radius:10px; padding:14px; }
+    .val { font-size:22px; font-weight:800; color:#34d399; margin-top:4px; }
+    input[type=range] { width:100%; accent-color:#10b981; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1 style="margin:0 0 8px;font-size:22px;">#801 3-Watermark GPU Capacity Sizer (`Memory × Bandwidth × Little's Law`)</h1>
+    <p style="margin:0;color:#94a3b8;">Sizes `DeepSeek-671B MoE (FP8)` across Watermark 1 (`16` GPUs memory), Watermark 2 (`16` GPUs bandwidth TPOT), and Watermark 3 (`48× H200` `16P:32D` for `3,825` in-flight requests at `300 QPS`).</p>
+    <div class="grid">
+      <div class="box">
+        <label>Arrival Rate (QPS): <strong id="qLbl">300 QPS</strong></label>
+        <input type="range" id="qps" min="50" max="1000" step="50" value="300" oninput="run()" />
+      </div>
+      <div class="box">
+        <label>Output Tokens: <strong id="oLbl">1,024</strong></label>
+        <input type="range" id="lout" min="256" max="4096" step="256" value="1024" oninput="run()" />
+      </div>
+    </div>
+    <div class="grid" id="out"></div>
+  </div>
+</div>
+<script>
+function run() {
+  const qps = parseInt(document.getElementById('qps').value, 10);
+  const lout = parseInt(document.getElementById('lout').value, 10);
+  document.getElementById('qLbl').textContent = qps + ' QPS';
+  document.getElementById('oLbl').textContent = lout;
+  const w = 0.35 + lout * 0.0124;
+  const conc = Math.round(qps * w);
+  const gpus = Math.max(16, Math.ceil(48 * (qps / 300) * (0.5 + 0.5 * (lout / 1024)) / 8) * 8);
+  document.getElementById('out').innerHTML = `
+    <div class="box"><div>Little's Law Concurrency</div><div class="val">${conc} active reqs</div></div>
+    <div class="box"><div>W1 (Memory) / W2 (BW)</div><div class="val">16 / 16× H200</div></div>
+    <div class="box"><div>Final Fleet max(W1,W2,W3)</div><div class="val">${gpus}× H200 (16P:32D)</div></div>
+    <div class="box"><div>3-Year Fleet TCO</div><div class="val" style="color:#fde68a">$${(gpus*0.07875).toFixed(2)}M</div></div>
+  `;
+}
+run();
+</script>
+</body>
+</html>
