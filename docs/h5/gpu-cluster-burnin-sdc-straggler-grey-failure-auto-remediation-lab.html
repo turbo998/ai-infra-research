@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'" />
+  <title>#799 企业智算集群 Day-0 验收压测、慢节点灰故障与静默数据损坏 (SDC) 28 秒自愈算卡沙盘</title>
+  <style>
+    :root { --bg:#0b1020; --card:#131c33; --border:#2a3b63; --text:#e2e8f0; --muted:#94a3b8; --blue:#3b82f6; --green:#10b981; --amber:#f59e0b; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); line-height:1.65; }
+    .wrap { max-width:1200px; margin:0 auto; padding:24px 16px 64px; }
+    .hero { background:linear-gradient(135deg,#0f172a 0%,#064e3b 55%,#1e3a8a 100%); border:1px solid var(--green); border-radius:16px; padding:28px 24px; margin-bottom:20px; }
+    .badge { display:inline-block; background:rgba(16,185,129,.2); color:#6ee7b7; border:1px solid rgba(16,185,129,.45); padding:4px 12px; border-radius:999px; font-size:12px; font-weight:700; margin-bottom:10px; }
+    h1 { margin:0 0 10px; font-size:25px; color:#f8fafc; }
+    h2 { margin:0 0 14px; font-size:19px; color:#93c5fd; border-left:4px solid var(--blue); padding-left:10px; }
+    .nav { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
+    .btn { text-decoration:none; color:#f8fafc; background:#1e293b; border:1px solid #475569; padding:8px 14px; border-radius:8px; font-size:13px; font-weight:600; }
+    .btn.pri { background:var(--green); border-color:#059669; color:#022c22; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:14px; margin-bottom:20px; }
+    .kpi { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; }
+    .kpi .lbl { font-size:12px; color:var(--muted); }
+    .kpi .val { font-size:24px; font-weight:800; margin:4px 0; color:#6ee7b7; }
+    .kpi .sub { font-size:12px; color:#cbd5e1; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:20px; margin-bottom:20px; }
+    .controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; margin-bottom:18px; }
+    .ctrl { background:#0f172a; border:1px solid #334155; border-radius:10px; padding:12px; }
+    .ctrl label { display:flex; justify-content:space-between; font-size:13px; font-weight:600; color:#cbd5e1; margin-bottom:6px; }
+    input[type=range], select { width:100%; accent-color:var(--green); background:#1e293b; color:#f8fafc; border:1px solid #475569; border-radius:6px; padding:6px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+    th, td { border:1px solid var(--border); padding:10px; text-align:left; }
+    th { background:#0f172a; color:#93c5fd; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <span class="badge">🎓 AI Infra H5 精读 (#799) · 智算集群 Day-0 验收、慢节点灰故障与静默数据损坏 (SDC) 28秒自愈沙盘</span>
+    <h1>揪出 512 卡里不报错却拖慢全群 34% 的灰故障内鬼：eBPF 到达偏斜矩阵 (18s) + Canary SDC 校验 (1.5ms) + 28s 热备替换</h1>
+    <p style="margin:0;color:#d1fae5;font-size:14px;">针对 <strong>512× H200 ($4,032万) 生产集群</strong>：将故障定位与恢复从 <strong>6.4 小时压至 28.0 秒 (快 823×)</strong>，有效算力产出率（Goodput）从 <strong>58.2% 提升至 96.4%（找回 195.6 张 H200 有效算力）</strong>，3 年净挽回 <strong>$1,414.2万</strong> 算力资产。</p>
+    <div class="nav">
+      <a class="btn pri" href="../components/enterprise-gpu-cluster-burnin-sdc-straggler-grey-failure-auto-remediation-sizer-faq.md">📖 中文 FAQ 全文</a>
+      <a class="btn" href="../components/enterprise-gpu-cluster-burnin-sdc-straggler-grey-failure-auto-remediation-sizer-faq.en.md">🌐 English Guide</a>
+      <a class="btn" href="../reports/enterprise-gpu-cluster-burnin-sdc-straggler-grey-failure-auto-remediation-sizer.html">🧮 独立 Sizer</a>
+      <a class="btn" href="../reports/enterprise-gpu-cluster-burnin-sdc-straggler-grey-failure-auto-remediation-sizer-cards.html">🃏 7-Card 评测报告</a>
+      <a class="btn" href="index.html">🏠 返回 H5 精学馆首页</a>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="kpi"><div class="lbl">慢节点/SDC 定位与自愈耗时</div><div class="val">6.4h ➔ 28.0s</div><div class="sub">18s eBPF 偏斜定位 + 4.2s 探针 + 2.7s 切热备 + 3.1s 恢复</div></div>
+    <div class="kpi"><div class="lbl">集群有效算力产出率 (Goodput)</div><div class="val">58.2% ➔ 96.4%</div><div class="sub">净提升 +38.2 pts · 找回 195.6 张 H200 等效算力</div></div>
+    <div class="kpi"><div class="lbl">静默数值损坏 (SDC) 拦截</div><div class="val">100% (1.5ms/15m)</div><div class="sub">确定性 Canary GEMM 黄金矩阵 SHA-256 比对</div></div>
+    <div class="kpi"><div class="lbl">512卡集群 3年净挽回资产</div><div class="val">$1,414.2万</div><div class="sub">扣除 16 张热备卡 ($126万) 后的净挽回算力价值</div></div>
+  </div>
+
+  <div class="card">
+    <h2>🧮 交互式集群规模、灰故障频率与 28 秒自愈 Goodput 资产挽回计算器</h2>
+    <div class="controls">
+      <div class="ctrl">
+        <label><span>智算集群规模 (H200 卡数)</span><span id="gpuVal">512× H200</span></label>
+        <input type="range" id="gpus" min="128" max="2048" step="128" value="512" oninput="calc()" />
+      </div>
+      <div class="ctrl">
+        <label><span>每周硬/灰故障总次数</span><span id="fltVal">6.0 次/周</span></label>
+        <input type="range" id="flt" min="1.0" max="15.0" step="0.5" value="6.0" oninput="calc()" />
+      </div>
+      <div class="ctrl">
+        <label><span>可靠性与自愈体系等级</span></label>
+        <select id="lvl" onchange="calc()">
+          <option value="manual">A. 被动人工排障 (6.4h MTTR · 灰故障漏检)</option>
+          <option value="dcgm">B. 基础 DCGM Xid 硬告警 (灰故障与 SDC 盲区)</option>
+          <option value="weekly">C. 每周停机巡检 (2.1h MTTR)</option>
+          <option value="auto" selected>D. Day-0 三门禁 + eBPF 18s 抓慢卡 + Canary SDC + 28s 热备自愈 ✅</option>
+        </select>
+      </div>
+    </div>
+    <div class="grid" id="liveOut"></div>
+  </div>
+
+  <div class="card">
+    <h2>📊 四大集群可靠性与自愈方案对比表（512× H200 · 3 年周期）</h2>
+    <table>
+      <thead>
+        <tr><th>评估指标</th><th>A. 被动人工排障</th><th>B. 基础 DCGM Xid 告警</th><th>C. 每周停机巡检</th><th>D. Day-0 门禁 + 28s 全自动自愈 ✅</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>单次故障恢复耗时 (MTTD+MTTR)</strong></td><td>23,040 秒 (6.4h)</td><td>硬故障 45m / 灰故障漏检</td><td>7,560 秒 (2.1h)</td><td><strong>28.0 秒 ✅ (快 823×)</strong></td></tr>
+        <tr><td><strong>灰故障与 SDC 静默错算检出率</strong></td><td>15.0% / 0%</td><td>22.0% / 0%</td><td>75.0% / 40.0%</td><td><strong>99.6% / 100% (1.5ms Canary) ✅</strong></td></tr>
+        <tr><td><strong>有效算力产出率 (Goodput %)</strong></td><td>58.2% (298卡有效)</td><td>71.5% (366卡有效)</td><td>81.0% (415卡有效)</td><td><strong>96.4% ✅ (493.6卡有效 · +195.6卡)</strong></td></tr>
+        <tr><td><strong>3 年故障损耗账单 (含热备成本)</strong></td><td>$1,685.4万 损失</td><td>$1,149.1万 损失</td><td>$766.1万 损失</td><td><strong>$271.2万 (3年净挽回 $1,414.2万 ✅)</strong></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+function calc() {
+  const gpus = parseInt(document.getElementById('gpus').value, 10);
+  const flt = parseFloat(document.getElementById('flt').value);
+  const lvl = document.getElementById('lvl').value;
+
+  document.getElementById('gpuVal').textContent = gpus + '× H200';
+  document.getElementById('fltVal').textContent = flt.toFixed(1) + ' 次/周';
+
+  const baseTcoM = gpus * 0.07875;
+  const scaleFlt = flt / 6.0;
+
+  const manualGoodput = Math.max(30.0, 100.0 - 41.8 * scaleFlt);
+  let goodput = Math.max(85.0, 100.0 - 3.6 * scaleFlt);
+  let mttr = '28.0 秒 (快 823×)';
+  let spareCostM = Math.ceil(gpus * 0.03125 / 8) * 8 * 0.07875;
+
+  if (lvl === 'manual') { goodput = manualGoodput; mttr = '6.4 小时 (23,040s)'; spareCostM = 0; }
+  else if (lvl === 'dcgm') { goodput = Math.max(45.0, 100.0 - 28.5 * scaleFlt); mttr = '45 分钟 (漏检灰故障)'; spareCostM = 0; }
+  else if (lvl === 'weekly') { goodput = Math.max(60.0, 100.0 - 19.0 * scaleFlt); mttr = '2.1 小时 (7,560s)'; spareCostM = 0; }
+
+  const usableGpus = gpus * (goodput / 100.0);
+  const manualUsable = gpus * (manualGoodput / 100.0);
+  const lossM = baseTcoM * (1.0 - goodput / 100.0) + spareCostM;
+  const manualLossM = baseTcoM * (1.0 - manualGoodput / 100.0);
+  const reclaimedM = manualLossM - lossM;
+
+  document.getElementById('liveOut').innerHTML = `
+    <div class="kpi"><div class="lbl">单次故障定位与恢复 (MTTR)</div><div class="val">${mttr}</div><div class="sub">集群总资产: $${(baseTcoM*100).toFixed(0)}万 ($${baseTcoM.toFixed(2)}M)</div></div>
+    <div class="kpi"><div class="lbl">真实有效算力产出 (Goodput)</div><div class="val">${goodput.toFixed(1)}%</div><div class="sub">等效可用好卡: ${usableGpus.toFixed(1)} 张 (找回 +${(usableGpus - manualUsable).toFixed(1)} 张)</div></div>
+    <div class="kpi"><div class="lbl">3 年故障损耗 + 热备成本</div><div class="val">$${(lossM*100).toFixed(1)}万</div><div class="sub">被动人工基线损失: $${(manualLossM*100).toFixed(1)}万</div></div>
+    <div class="kpi"><div class="lbl">3 年净挽回算力价值</div><div class="val" style="color:#fde68a">$${(reclaimedM*100).toFixed(1)}万</div><div class="sub">$${reclaimedM.toFixed(2)}M 净收益</div></div>
+  `;
+}
+calc();
+</script>
+</body>
+</html>
