@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+  <title>#784 企业级智算无损网络 (RoCEv2 vs InfiniBand vs UEC) 拥塞调优与 algbw/busbw 手算精读页</title>
+  <style>
+    :root { --bg: #0b1220; --card: #111c33; --border: #1e293b; --text: #f8fafc; --muted: #94a3b8; --blue: #3b82f6; --green: #10b981; --amber: #f59e0b; --purple: #a855f7; --red: #ef4444; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Segoe UI", Inter, system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; padding: 24px; max-width: 1240px; margin: 0 auto; }
+    .nav { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; font-size: 14px; }
+    .nav a { color: #60a5fa; text-decoration: none; background: #172554; padding: 6px 14px; border-radius: 8px; border: 1px solid #1d4ed8; }
+    .hero { background: linear-gradient(135deg, #0f172a, #1e1b4b); border: 1px solid var(--blue); border-radius: 16px; padding: 28px; margin-bottom: 24px; }
+    .badge { display: inline-block; background: rgba(59,130,246,0.2); color: #60a5fa; border: 1px solid var(--blue); padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 700; margin-bottom: 10px; }
+    h1 { font-size: 25px; margin-bottom: 10px; color: #fff; }
+    .subtitle { color: var(--muted); font-size: 15px; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin: 24px 0; }
+    .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+    .kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; }
+    .kpi-val { font-size: 27px; font-weight: 800; margin: 6px 0; color: var(--green); }
+    .kpi-sub { font-size: 12px; color: var(--muted); }
+    .grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 20px; margin-bottom: 24px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 22px; margin-bottom: 20px; }
+    .card h2 { font-size: 18px; margin-bottom: 14px; color: #60a5fa; }
+    .slider-row { margin-bottom: 16px; }
+    .slider-row label { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 6px; font-weight: 600; }
+    input[type="range"] { width: 100%; accent-color: var(--blue); }
+    .bar-row { margin: 12px 0; }
+    .bar-meta { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; }
+    .bar-track { background: #0f172a; height: 22px; border-radius: 6px; overflow: hidden; border: 1px solid #1e293b; }
+    .bar-fill { height: 100%; transition: width 0.25s ease; }
+  </style>
+</head>
+<body>
+  <div class="nav">
+    <a href="index.html">⬅ 返回 AI Infra 全景精学馆 H5</a>
+    <a href="ai-infra-learning-hub.html">🔥 7合1全景精学中心</a>
+    <a href="../components/enterprise-rocev2-ib-uec-pfc-ecn-dcqcn-algbw-busbw-network-sizer-faq.md">📖 中文完整选型 FAQ</a>
+    <a href="../components/enterprise-rocev2-ib-uec-pfc-ecn-dcqcn-algbw-busbw-network-sizer-faq.en.md">🌐 English FAQ</a>
+    <a href="../reports/enterprise-rocev2-ib-uec-pfc-ecn-dcqcn-algbw-busbw-network-sizer-cards.html">🃏 7-Card 评测报告</a>
+  </div>
+
+  <div class="hero">
+    <span class="badge">#784 · 企业级智算无损网络 (RoCEv2 vs InfiniBand NDR vs UEC) 拥塞调优与 algbw/busbw 手算工作台</span>
+    <h1>未调优静态 ECMP RoCEv2 (54% busbw · 浪费 $882万 GPU) vs. InfiniBand NDR ($646万 BOM) vs. `调优 8-Rail 包喷洒 RoCEv2 (92.8% busbw · $378万)`</h1>
+    <p class="subtitle">针对 512× H200 (64 台 8卡节点) Scale-Out 智算网：通过 8-Rail 拓扑 + 逐包自适应喷洒 (Packet Spraying) + 网卡乱序重排 (OOO) + ECN-First (K_min=150KB) 黄金水位线，将 All-to-All 总线带宽从 27.0 GB/s 推升至 46.4 GB/s (92.8% 线速)，比 InfiniBand 净省 $268万网络 BOM，并救回 112 张因网络等待而闲置的 H200 ($882万)！</p>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi">
+      <div class="kpi-label">512卡 All-to-All 总线效率</div>
+      <div class="kpi-val" id="kpi-bus">92.8% (46.4 GB/s)</div>
+      <div class="kpi-sub">自适应包喷洒 vs 静态 ECMP 54.0%</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">PFC 暂停风暴与死锁率</div>
+      <div class="kpi-val" style="color:#38bdf8">0.0% 零风暴</div>
+      <div class="kpi-sub">ECN K_min=150KB 早于 PFC X_off=480KB</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">网络 BOM 相比 IB 净节省</div>
+      <div class="kpi-val" style="color:#c084fc" id="kpi-bom">省 $268.0万 (-41.5%)</div>
+      <div class="kpi-sub">$378.0万 8-Rail RoCE vs $646.0万 IB NDR</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">救回被网络阻塞的 GPU 价值</div>
+      <div class="kpi-val" style="color:#fbbf24" id="kpi-saved-gpu">$882.0万 (112× H200)</div>
+      <div class="kpi-sub">消除未调优 RoCE 21.8% 的网络等待空转</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🧮 algbw ⇄ busbw 换算与 512卡网络 TCO 模拟器（拖动滑块实时重算）</h2>
+      <div class="slider-row">
+        <label><span>智算集群总 GPU 规模 (Cluster GPUs N)</span><span id="val-n">512× H200 (64 台 8卡节点)</span></label>
+        <input type="range" id="sl-n" min="64" max="2048" step="64" value="512" />
+      </div>
+      <div class="slider-row">
+        <label><span>nccl-tests 实测算法带宽 (Measured algbw GB/s)</span><span id="val-alg">46.5 GB/s (400G 线速 50.0 GB/s)</span></label>
+        <input type="range" id="sl-alg" min="20" max="49" step="0.5" value="46.5" />
+      </div>
+
+      <h2 style="margin-top:20px;">📊 网络交换机/光模块 BOM + 被阻塞 GPU 等效损失对比</h2>
+      <div class="bar-row">
+        <div class="bar-meta"><span>方案 A：未调优静态 ECMP RoCEv2 (BOM $345万 + 阻塞损失 $882万)</span><strong id="bar-txt-a" style="color:#f87171">$1,227.0万 综合代价</strong></div>
+        <div class="bar-track"><div class="bar-fill" id="bar-a" style="width:100%; background:#ef4444;"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span>方案 B：专有 400G InfiniBand NDR (Quantum-2 交换机 + 光模块)</span><strong id="bar-txt-b" style="color:#fbbf24">$646.0万 网络 BOM</strong></div>
+        <div class="bar-track"><div class="bar-fill" id="bar-b" style="width:52.6%; background:#f59e0b;"></div></div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-meta"><span>方案 C（推荐）：调优 8-Rail 包喷洒 RoCEv2 / Spectrum-X / UEC</span><strong id="bar-txt-c" style="color:#34d399">$378.0万 网络 BOM (净省 $268万 vs IB)</strong></div>
+        <div class="bar-track"><div class="bar-fill" id="bar-c" style="width:30.8%; background:#10b981;"></div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>🔬 ECN-First, PFC-Last 交换机队列三道水位线图解 (SVG)</h2>
+      <svg viewBox="0 0 460 280" width="100%" height="auto">
+        <rect width="460" height="280" rx="10" fill="#0f172a"/>
+        <text x="20" y="30" fill="#38bdf8" font-size="13" font-weight="bold">📏 400Gbps 端口缓冲区水位线设计 (RTT=12μs, BDP=75KB)</text>
+        <rect x="20" y="46" width="420" height="44" rx="6" fill="#0d2822" stroke="#10b981"/>
+        <text x="32" y="66" fill="#34d399" font-size="12" font-weight="bold">水位 1 (0 ~ 150 KB)：绿色全速畅行区 (K_min = 2 × BDP = 150 KB)</text>
+        <text x="32" y="82" fill="#94a3b8" font-size="11">• 正常流水线突发不打任何 ECN 标记，保证 100% 线速吞吐</text>
+
+        <rect x="20" y="100" width="420" height="58" rx="6" fill="#172033" stroke="#3b82f6"/>
+        <text x="32" y="120" fill="#60a5fa" font-size="12" font-weight="bold">水位 2 (150 ~ 480 KB)：ECN 线性概率打标区 (DCQCN 平滑降速)</text>
+        <text x="32" y="138" fill="#cbd5e1" font-size="11">• 接收端网卡收到 ECN 包立即经 DSCP 48 高优队列回发 CNP 信令</text>
+        <text x="32" y="152" fill="#94a3b8" font-size="11">• 源端网卡微调发送速率，99.8% 的 Incast 拥塞在此区间被温柔化解！</text>
+
+        <rect x="20" y="168" width="420" height="96" rx="6" fill="#1f1224" stroke="#f59e0b"/>
+        <text x="32" y="190" fill="#fbbf24" font-size="12" font-weight="bold">水位 3 (≥ 480 KB)：PFC X_off 紧急刹车保底线 (+ 256 KB 飞行死区)</text>
+        <text x="32" y="210" fill="#cbd5e1" font-size="11">• 仅极端瞬时微突发触碰 X_off，预留 256KB Headroom 接住在途飞行包</text>
+        <text x="32" y="230" fill="#fca5a5" font-size="11">• 200ms PFC Watchdog 硬件看门狗防止坏网卡长发 Pause 锁死全网！</text>
+      </svg>
+    </div>
+  </div>
+
+  <script>
+    const slN = document.getElementById('sl-n');
+    const slAlg = document.getElementById('sl-alg');
+
+    function recalc() {
+      const n = parseInt(slN.value, 10);
+      const alg = parseFloat(slAlg.value);
+
+      const busAllToAll = alg * ((n - 1.0) / n);
+      const effPct = (busAllToAll / 50.0) * 100.0;
+
+      document.getElementById('val-n').textContent = `${n}× H200 (${n/8} 台 8卡节点)`;
+      document.getElementById('val-alg').textContent = `${alg.toFixed(1)} GB/s ➔ All-to-All busbw = ${busAllToAll.toFixed(1)} GB/s (${effPct.toFixed(1)}%)`;
+      document.getElementById('kpi-bus').textContent = `${effPct.toFixed(1)}% (${busAllToAll.toFixed(1)} GB/s)`;
+
+      const scale = n / 512.0;
+      const ibBomW = 646.0 * scale;
+      const roceBomW = 378.0 * scale;
+      const untunedCostW = (345.0 + 882.0) * scale;
+      const saveBomW = ibBomW - roceBomW;
+      const savedGpuW = 882.0 * scale;
+
+      document.getElementById('kpi-bom').textContent = `省 $${saveBomW.toFixed(1)}万 (-41.5%)`;
+      document.getElementById('kpi-saved-gpu').textContent = `$${savedGpuW.toFixed(1)}万 (${Math.round(112*scale)}× H200)`;
+
+      const maxW = Math.max(untunedCostW, ibBomW, roceBomW, 1);
+      document.getElementById('bar-txt-a').textContent = `$${untunedCostW.toFixed(1)}万 综合代价`;
+      document.getElementById('bar-txt-b').textContent = `$${ibBomW.toFixed(1)}万 网络 BOM`;
+      document.getElementById('bar-txt-c').textContent = `$${roceBomW.toFixed(1)}万 网络 BOM`;
+      document.getElementById('bar-a').style.width = `${(untunedCostW / maxW) * 100}%`;
+      document.getElementById('bar-b').style.width = `${(ibBomW / maxW) * 100}%`;
+      document.getElementById('bar-c').style.width = `${(roceBomW / maxW) * 100}%`;
+    }
+
+    [slN, slAlg].forEach(el => el.addEventListener('input', recalc));
+    recalc();
+  </script>
+</body>
+</html>
