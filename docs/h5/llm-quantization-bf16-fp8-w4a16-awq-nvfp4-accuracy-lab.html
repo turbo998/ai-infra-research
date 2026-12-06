@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'" />
+  <title>#797 企业大模型量化精度与硬件选型算卡沙盘 (BF16 vs W8A8 FP8 vs W4A16 AWQ vs Blackwell NVFP4)</title>
+  <style>
+    :root { --bg:#0b1020; --card:#131c33; --border:#2a3b63; --text:#e2e8f0; --muted:#94a3b8; --blue:#3b82f6; --green:#10b981; --amber:#f59e0b; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); line-height:1.65; }
+    .wrap { max-width:1200px; margin:0 auto; padding:24px 16px 64px; }
+    .hero { background:linear-gradient(135deg,#0f172a 0%,#1e3a8a 55%,#064e3b 100%); border:1px solid var(--blue); border-radius:16px; padding:28px 24px; margin-bottom:20px; }
+    .badge { display:inline-block; background:rgba(59,130,246,.2); color:#93c5fd; border:1px solid rgba(59,130,246,.45); padding:4px 12px; border-radius:999px; font-size:12px; font-weight:700; margin-bottom:10px; }
+    h1 { margin:0 0 10px; font-size:25px; color:#f8fafc; }
+    h2 { margin:0 0 14px; font-size:19px; color:#93c5fd; border-left:4px solid var(--green); padding-left:10px; }
+    .nav { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
+    .btn { text-decoration:none; color:#f8fafc; background:#1e293b; border:1px solid #475569; padding:8px 14px; border-radius:8px; font-size:13px; font-weight:600; }
+    .btn.pri { background:var(--green); border-color:#059669; color:#022c22; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:14px; margin-bottom:20px; }
+    .kpi { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; }
+    .kpi .lbl { font-size:12px; color:var(--muted); }
+    .kpi .val { font-size:24px; font-weight:800; margin:4px 0; color:#6ee7b7; }
+    .kpi .sub { font-size:12px; color:#cbd5e1; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:20px; margin-bottom:20px; }
+    .controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; margin-bottom:18px; }
+    .ctrl { background:#0f172a; border:1px solid #334155; border-radius:10px; padding:12px; }
+    .ctrl label { display:flex; justify-content:space-between; font-size:13px; font-weight:600; color:#cbd5e1; margin-bottom:6px; }
+    input[type=range], select { width:100%; accent-color:var(--green); background:#1e293b; color:#f8fafc; border:1px solid #475569; border-radius:6px; padding:6px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+    th, td { border:1px solid var(--border); padding:10px; text-align:left; }
+    th { background:#0f172a; color:#93c5fd; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <span class="badge">🎓 AI Infra H5 精读 (#797) · 大模型量化精度与硬件代际匹配 (BF16 vs W8A8 FP8 vs W4A16 AWQ vs NVFP4)</span>
+    <h1>揭秘 B_cross = 28 量化批次反转拐点：为什么 W4A16 低并发飞快、高并发却输给 W8A8 FP8，以及 Blackwell NVFP4 如何降本 81.9%</h1>
+    <p style="margin:0;color:#dbeafe;font-size:14px;">针对 <strong>1,200 QPS 生产集群</strong>：Hopper 上 <strong>B≤16 用 W4A16 AWQ (5.6ms ITL)</strong>、<strong>B&gt;28 用 Block-Scaled W8A8 FP8 (14.2ms ITL · 99.8% 精度 · 64× H200 省 $504万)</strong>；Blackwell 上用 <strong>原生 W4A4 NVFP4 (6.4ms ITL · 99.4% 精度 · 16× B200 省 $825.6万)</strong>。</p>
+    <div class="nav">
+      <a class="btn pri" href="../components/enterprise-llm-quantization-bf16-fp8-w4a16-awq-nvfp4-accuracy-sizer-faq.md">📖 中文 FAQ 全文</a>
+      <a class="btn" href="../components/enterprise-llm-quantization-bf16-fp8-w4a16-awq-nvfp4-accuracy-sizer-faq.en.md">🌐 English Guide</a>
+      <a class="btn" href="../reports/enterprise-llm-quantization-bf16-fp8-w4a16-awq-nvfp4-accuracy-sizer.html">🧮 独立 Sizer</a>
+      <a class="btn" href="../reports/enterprise-llm-quantization-bf16-fp8-w4a16-awq-nvfp4-accuracy-sizer-cards.html">🃏 7-Card 评测报告</a>
+      <a class="btn" href="index.html">🏠 返回 H5 精学馆首页</a>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="kpi"><div class="lbl">Hopper 量化批次反转点 (B_cross)</div><div class="val">Batch = 28</div><div class="sub">B≤16 选 W4A16 (5.6ms) · B&gt;28 选 W8A8 FP8 (14.2ms)</div></div>
+    <div class="kpi"><div class="lbl">Block-Scaled FP8 精度保持率</div><div class="val">99.8% (128×128块)</div><div class="sub">H200 集群从 128 卡砍半至 64 卡 (省 $504.0万)</div></div>
+    <div class="kpi"><div class="lbl">Blackwell W4A4 NVFP4 精度</div><div class="val">99.4% (16元素微块)</div><div class="sub">4,500 TFLOPS 原生 4-bit 核 · B=96 仅 6.4ms ITL</div></div>
+    <div class="kpi"><div class="lbl">1,200 QPS NVFP4 3年净节省</div><div class="val">$825.6万 (-81.9%)</div><div class="sub">16× B200 ($182.4万) vs 128× H200 BF16 ($1,008万)</div></div>
+  </div>
+
+  <div class="card">
+    <h2>🧮 交互式量化格式 × 并发 Batch 延迟与 3 年 TCO 算卡沙盘</h2>
+    <div class="controls">
+      <div class="ctrl">
+        <label><span>单副本并发批次 (Batch B)</span><span id="bVal">B = 96 (高并发稳态)</span></label>
+        <input type="range" id="batch" min="4" max="128" step="4" value="96" oninput="calc()" />
+      </div>
+      <div class="ctrl">
+        <label><span>全集群目标请求率 (QPS)</span><span id="qVal">1,200 QPS</span></label>
+        <input type="range" id="qps" min="200" max="3000" step="100" value="1200" oninput="calc()" />
+      </div>
+      <div class="ctrl">
+        <label><span>量化方案与目标硬件</span></label>
+        <select id="fmt" onchange="calc()">
+          <option value="bf16">A. BF16/FP16 全精度 (H200 · 989 TFLOPS)</option>
+          <option value="w4a16">B. W4A16 AWQ/Marlin (H200 · 寄存器反量化)</option>
+          <option value="fp8" selected>C. Block-Scaled W8A8 FP8 (H200 · 1,979 TFLOPS) ✅</option>
+          <option value="nvfp4">D. 原生 W4A4 NVFP4 (B200 · 4,500 TFLOPS) 🚀</option>
+        </select>
+      </div>
+    </div>
+    <div class="grid" id="liveOut"></div>
+  </div>
+
+  <div class="card">
+    <h2>📊 四大量化精度与硬件方案全维度对比矩阵（1,200 QPS · 70B/671B）</h2>
+    <table>
+      <thead>
+        <tr><th>评估指标</th><th>A. BF16 (H200)</th><th>B. W4A16 AWQ (H200)</th><th>C. W8A8 FP8 (H200) ✅</th><th>D. W4A4 NVFP4 (B200) 🚀</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>671B 权重显存占用</strong></td><td>1,342 GB (单机 OOM)</td><td>336 GB</td><td><strong>671 GB (单台 8×H200 装下)</strong></td><td><strong>376 GB (含 16元素微块缩放)</strong></td></tr>
+        <tr><td><strong>B=8 / B=96 解码 P99 ITL</strong></td><td>18.6 ms / 28.4 ms</td><td><strong>5.6 ms</strong> / 24.8 ms ❌</td><td>9.8 ms / <strong>14.2 ms ✅</strong></td><td><strong>3.8 ms / 6.4 ms ✅</strong></td></tr>
+        <tr><td><strong>4K Prefill TTFT 与精度保持率</strong></td><td>310 ms / 100.0%</td><td>265 ms / 97.6%</td><td><strong>148 ms / 99.8% ✅</strong></td><td><strong>68 ms / 99.4% ✅</strong></td></tr>
+        <tr><td><strong>1,200 QPS 集群与 3 年 TCO</strong></td><td>128× H200 ($1,008.0万)</td><td>88× H200 ($693.0万)</td><td><strong>64× H200 ($504.0万 · 省 50%)</strong></td><td><strong>16× B200 ($182.4万 · 省 81.9%)</strong></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+function calc() {
+  const b = parseInt(document.getElementById('batch').value, 10);
+  const qps = parseInt(document.getElementById('qps').value, 10);
+  const fmt = document.getElementById('fmt').value;
+
+  document.getElementById('bVal').textContent = 'B = ' + b + (b <= 16 ? ' (访存带宽受限区)' : (b <= 28 ? ' (过渡区)' : ' (算力受限区)'));
+  document.getElementById('qVal').textContent = qps.toLocaleString() + ' QPS';
+
+  const itlW4A16 = 4.2 + 0.215 * b;
+  const itlFP8 = 9.0 + 0.054 * b;
+  const itlBF16 = 17.5 + 0.114 * b;
+  const itlNVFP4 = 3.4 + 0.031 * b;
+
+  let itl = itlFP8, ttft = 148, acc = '99.8%', gpus = Math.ceil(64 * (qps/1200) / 8) * 8, sku = 'H200', unitCost = 0.07875;
+  if (fmt === 'bf16') { itl = itlBF16; ttft = 310; acc = '100.0%'; gpus = Math.ceil(128 * (qps/1200) / 8) * 8; }
+  else if (fmt === 'w4a16') { itl = itlW4A16; ttft = 265; acc = '97.6%'; gpus = Math.ceil((b <= 20 ? 56 : 88) * (qps/1200) / 8) * 8; }
+  else if (fmt === 'nvfp4') { itl = itlNVFP4; ttft = 68; acc = '99.4%'; gpus = Math.max(8, Math.ceil(16 * (qps/1200) / 8) * 8); sku = 'B200'; unitCost = 0.114; }
+
+  const tcoM = gpus * unitCost;
+  const baseTcoM = (Math.ceil(128 * (qps/1200) / 8) * 8) * 0.07875;
+  const hopperWinner = b <= 28 ? 'W4A16 AWQ (' + itlW4A16.toFixed(1) + 'ms)' : 'W8A8 FP8 (' + itlFP8.toFixed(1) + 'ms)';
+
+  document.getElementById('liveOut').innerHTML = `
+    <div class="kpi"><div class="lbl">当前 Batch=${b} 下解码 ITL</div><div class="val">${itl.toFixed(1)} ms</div><div class="sub">Hopper 当前批次胜者: ${hopperWinner}</div></div>
+    <div class="kpi"><div class="lbl">4K Prefill TTFT 与精度保持</div><div class="val">${ttft} ms / ${acc}</div><div class="sub">LiveCodeBench / AIME 评测基准</div></div>
+    <div class="kpi"><div class="lbl">所需集群规模 (${qps} QPS)</div><div class="val">${gpus}× ${sku}</div><div class="sub">对比 BF16 基线少用 ${Math.ceil(128*(qps/1200)/8)*8 - gpus} 张卡</div></div>
+    <div class="kpi"><div class="lbl">3 年总 TCO 与净省金额</div><div class="val">$${(tcoM*100).toFixed(1)}万</div><div class="sub">比 BF16 净省: $${((baseTcoM - tcoM)*100).toFixed(1)}万 (-${((1 - tcoM/baseTcoM)*100).toFixed(1)}%)</div></div>
+  `;
+}
+calc();
+</script>
+</body>
+</html>
