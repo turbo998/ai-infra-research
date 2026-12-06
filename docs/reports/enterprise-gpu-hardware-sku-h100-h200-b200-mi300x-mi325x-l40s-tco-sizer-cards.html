@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'" />
+  <title>#811 7-Card Visual Report — Heterogeneous GPU SKU Selection (H100 vs. H200 vs. MI325X vs. B200) Sizer</title>
+  <style>
+    body { margin:0; background:#0b1020; color:#f8fafc; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; padding:24px; }
+    .deck { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:20px; max-width:1400px; margin:0 auto; }
+    .card { aspect-ratio:4/5; background:#131c33; border:1px solid #2a3b63; border-radius:16px; padding:20px; display:flex; flex-direction:column; justify-content:space-between; }
+    .meta { font-size:11px; color:#6ee7b7; font-weight:700; letter-spacing:.5px; }
+    h2 { font-size:17px; margin:8px 0; color:#ffffff; line-height:1.35; }
+    p, td, th, pre { font-size:12px; color:#cbd5e1; }
+    table { width:100%; border-collapse:collapse; margin-top:6px; }
+    th, td { border:1px solid #2a3b63; padding:5px; text-align:left; }
+    th { background:#0f172a; color:#93c5fd; }
+    pre { background:#0F172A; padding:10px; border-radius:8px; overflow-x:auto; border:1px solid #334155; margin:4px 0; }
+    .bar { height:12px; border-radius:4px; margin:4px 0 8px; }
+  </style>
+</head>
+<body>
+<div class="deck">
+  <div class="card">
+    <div>
+      <div class="meta">1 / 7 · HANDS-ON · GPU HARDWARE SKU FINOPS (#811)</div>
+      <h2>H200 Cuts 671B TCO 36.5% vs. H100 ($6.30M); AMD MI325X Saves 53.5% ($4.61M) &amp; Blackwell B200 Saves 72.4% ($2.74M)</h2>
+      <p>Evaluates `L40S`, `H100`, `H200`, `AMD MI300X/MI325X`, and `Blackwell B200` on `1,000 QPS` (`671B MoE @ 8K/512`) SLA Goodput and `$/1M` tokens.</p>
+    </div>
+    <pre>H100 (80GB):    144 GPUs · $9.92M · $0.068/1M (2-node OOM split)
+H200 (141GB):    80 GPUs · $6.30M · $0.043/1M (1-node fit)
+MI325X (256GB):  64 GPUs · $4.61M · $0.032/1M (2TB/node HBM3e)
+B200 (192GB):    24 GPUs · $2.74M · $0.019/1M (Native NVFP4)</pre>
+    <div style="font-size:11px;color:#94a3b8;">Provenance: analytical_model (experiments/enterprise_gpu_hardware_sku_h100_h200_b200_mi300x_mi325x_l40s_tco_sizer/results.json)</div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">2 / 7 · SCENARIO: 1,000 QPS 671B MOE SERVING</div>
+      <h2>Fitting 671B FP8 Inside 1 Node (1,128GB H200 / 2,048GB MI325X) Eliminates Cross-Node TP Penalty</h2>
+      <p>Input: `1,000 QPS`, `671 GB` FP8 weights, `8K` prompt / `512` output tokens.</p>
+      <p><strong>choice</strong> · Liquid-Cooled Frontier Winner: <strong>Blackwell B200 (`24` GPUs = `$2.74M`)</strong> (`Act automatically`)</p>
+      <p><strong>choice</strong> · Single-Node VRAM Winner: <strong>AMD MI325X (`64` GPUs = `$4.61M`) / H200 (`80` GPUs = `$6.30M`)</strong> (`Act automatically`)</p>
+    </div>
+    <div>
+      <div>3-Yr TCO: $2.74M (24× B200) vs $9.92M (144× H100) (-72.4%)</div>
+      <div class="bar" style="width:28%;background:#10b981;"></div>
+      <div>3-Yr TCO: $4.61M (64× MI325X) vs $9.92M (144× H100) (-53.5%)</div>
+      <div class="bar" style="width:46%;background:#3b82f6;"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">3 / 7 · WHAT I TESTED</div>
+      <h2>Full 5-SKU Hardware &amp; Token FinOps Evaluation Matrix</h2>
+      <table>
+        <thead><tr><th>SKU</th><th>NODE VRAM</th><th>$/1M TOK</th><th>ACTION</th></tr></thead>
+        <tbody>
+          <tr><td>L40S (48GB)</td><td>384 GB</td><td>✕ No NVLink (Edge Only)</td><td>≤14B Only</td></tr>
+          <tr><td>H100 (80GB)</td><td>✕ 640 GB</td><td>✕ $0.068/1M ($9.92M)</td><td>Reject</td></tr>
+          <tr><td>H200 (141GB)</td><td>1,128 GB</td><td>$0.043/1M ($6.30M) ✅</td><td>Act (Hopper)</td></tr>
+          <tr><td>MI325X (256GB)</td><td>2,048 GB</td><td>$0.032/1M ($4.61M) ✅</td><td>Act (AMD)</td></tr>
+          <tr><td>B200 (192GB)</td><td>1,536 GB</td><td>$0.019/1M ($2.74M) 🚀</td><td>Act (Blackwell)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>H100 8-GPU nodes (640GB) cannot hold 671B FP8 weights (671GB) in a single node.</p>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">4 / 7 · UNDER THE HOOD</div>
+      <h2>Per-GPU SLA Goodput &amp; 3-Year All-In TCO Equations</h2>
+      <pre>{
+  "h100_tok_s": 1120, "h200_tok_s": 2050,
+  "mi325x_tok_s": 2280, "b200_nvfp4_tok_s": 6850
+}</pre>
+      <pre>&lt;answer&gt;
+H200_vs_H100_Goodput = 2050 / 1120 = 1.83x (+13.7% hourly price)
+H200_3Yr_Savings     = $9.915M - $6.300M = $3.615M (-36.5%)
+B200_3Yr_Savings     = $9.915M - $2.736M = $7.179M (-72.4%)
+&lt;/answer&gt;</pre>
+    </div>
+    <p>Always normalize GPU procurement by $/1M SLA-compliant tokens rather than $/GPU-hour.</p>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">5 / 7 · ROBUSTNESS CHECK</div>
+      <h2>Optimal GPU SKU Selection by Model Size &amp; Workload Tier</h2>
+      <table>
+        <thead><tr><th>WORKLOAD TIER</th><th>BEST SKU</th><th>RUNNER-UP</th><th>RATIONALE</th></tr></thead>
+        <tbody>
+          <tr><td>&lt;14B OCR / Rerank</td><td>L40S / H200 MIG</td><td>MI300X Partition</td><td>Lowest CapEx for small weights</td></tr>
+          <tr><td>70B–405B Single-Node</td><td>AMD MI325X</td><td>NVIDIA H200</td><td>2.0 TB HBM3e holds huge KV pool</td></tr>
+          <tr><td>671B+ High-QPS MoE</td><td>Blackwell B200/NVL72</td><td>NVIDIA H200</td><td>8 TB/s BW + Native NVFP4</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Matching workload memory-bandwidth intensity to the right GPU SKU avoids 36%–72% CapEx waste.</p>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">6 / 7 · TOKEN COST &amp; 3-YEAR TCO BARS</div>
+      <h2>3-Year TCO ($M) at 1,000 QPS: B200 / MI325X / H200 (#3B82F6) vs. H100 (#CBD5E1)</h2>
+      <div>H200 ($6.30M · 80 GPUs) vs H100 ($9.92M · 144 GPUs) (-36.5%)</div>
+      <div class="bar" style="width:64%;background:#3B82F6;"></div>
+      <div class="bar" style="width:100%;background:#CBD5E1;"></div>
+      <div>Blackwell B200 ($2.74M · 24 GPUs) vs H100 ($9.92M) (-72.4%)</div>
+      <div class="bar" style="width:28%;background:#3B82F6;"></div>
+      <div class="bar" style="width:100%;background:#CBD5E1;"></div>
+    </div>
+    <p>Blackwell B200 cuts $/1M token cost from $0.068 (H100) to $0.019 (-72.1%).</p>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">7 / 7 · MY TAKE</div>
+      <h2>Good Fit vs. Not For &amp; GPU SKU Procurement Readiness</h2>
+      <p><strong>✅ Good fit:</strong> `Blackwell B200/GB200` for high-density liquid-cooled frontier serving; `H200` &amp; `AMD MI325X` for air/RDHx single-node `70B–671B` pools; `L40S` for `<14B` auxiliary/OCR gateways.</p>
+      <p><strong>⛔ Not for:</strong> Buying `80GB H100` for `671B` models or running `70B+` Decode on PCIe-only `L40S`.</p>
+    </div>
+    <pre>Readiness: Production-grade GPU SKU FinOps Sizer (#811)
+License: MIT | Reproducible Python 3.12 Model</pre>
+  </div>
+</div>
+</body>
+</html>
