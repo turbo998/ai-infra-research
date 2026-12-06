@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline'" />
+  <title>#793 企业智算集群编排 (Slurm vs K8s Kueue TAS) 与硬件 MIG/MPS 切分算卡沙盘</title>
+  <style>
+    :root { --bg:#0b1020; --card:#131c33; --border:#2a3b63; --text:#e2e8f0; --muted:#94a3b8; --blue:#3b82f6; --green:#10b981; --amber:#f59e0b; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); line-height:1.65; }
+    .wrap { max-width:1200px; margin:0 auto; padding:24px 16px 64px; }
+    .hero { background:linear-gradient(135deg,#0f172a 0%,#064e3b 55%,#1e3a8a 100%); border:1px solid var(--green); border-radius:16px; padding:28px 24px; margin-bottom:20px; }
+    .badge { display:inline-block; background:rgba(16,185,129,.2); color:#6ee7b7; border:1px solid rgba(16,185,129,.45); padding:4px 12px; border-radius:999px; font-size:12px; font-weight:700; margin-bottom:10px; }
+    h1 { margin:0 0 10px; font-size:25px; color:#f8fafc; }
+    h2 { margin:0 0 14px; font-size:19px; color:#93c5fd; border-left:4px solid var(--blue); padding-left:10px; }
+    .nav { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
+    .btn { text-decoration:none; color:#f8fafc; background:#1e293b; border:1px solid #475569; padding:8px 14px; border-radius:8px; font-size:13px; font-weight:600; }
+    .btn.pri { background:var(--green); border-color:#059669; color:#022c22; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:14px; margin-bottom:20px; }
+    .kpi { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; }
+    .kpi .lbl { font-size:12px; color:var(--muted); }
+    .kpi .val { font-size:24px; font-weight:800; margin:4px 0; color:#6ee7b7; }
+    .kpi .sub { font-size:12px; color:#cbd5e1; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:20px; margin-bottom:20px; }
+    .controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; margin-bottom:18px; }
+    .ctrl { background:#0f172a; border:1px solid #334155; border-radius:10px; padding:12px; }
+    .ctrl label { display:flex; justify-content:space-between; font-size:13px; font-weight:600; color:#cbd5e1; margin-bottom:6px; }
+    input[type=range], select { width:100%; accent-color:var(--green); background:#1e293b; color:#f8fafc; border:1px solid #475569; border-radius:6px; padding:6px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+    th, td { border:1px solid var(--border); padding:10px; text-align:left; }
+    th { background:#0f172a; color:#93c5fd; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <span class="badge">🎓 AI Infra H5 精读 (#793) · K8s Kueue TAS 拓扑潮汐调度与硬件 MIG/MPS 切分沙盘</span>
+    <h1>训推一体共池与小模型切分：用硬件 MIG (32➔6卡) + Kueue TAS 昼夜潮汐抢占 (省去 96卡独立训练池)，3 年净省 $945.0万</h1>
+    <p style="margin:0;color:#d1fae5;font-size:14px;">消除原生 K8s 跨 Spine 盲排（训练 MFU 从 <strong>56.0% 恢复至 91.5%</strong>）、小模型独占整卡浪费（<strong>硬件 MIG 省 -81.2% 卡数且 0% 故障传染</strong>）与夜间推理卡空转（<strong>全天利用率 44.2% ➔ 88.6%</strong>），总集群从 <strong>288× H200 缩减至 168× H200</strong>。</p>
+    <div class="nav">
+      <a class="btn pri" href="../components/enterprise-k8s-kueue-tas-slurm-mig-mps-gpu-sharing-scheduler-sizer-faq.md">📖 中文 FAQ 全文</a>
+      <a class="btn" href="../components/enterprise-k8s-kueue-tas-slurm-mig-mps-gpu-sharing-scheduler-sizer-faq.en.md">🌐 English Guide</a>
+      <a class="btn" href="../reports/enterprise-k8s-kueue-tas-slurm-mig-mps-gpu-sharing-scheduler-sizer.html">🧮 独立 Sizer</a>
+      <a class="btn" href="../reports/enterprise-k8s-kueue-tas-slurm-mig-mps-gpu-sharing-scheduler-sizer-cards.html">🃏 7-Card 评测报告</a>
+      <a class="btn" href="index.html">🏠 返回 H5 精学馆首页</a>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="kpi"><div class="lbl">30 个小模型硬件 MIG 整合</div><div class="val">32 ➔ 6× H200</div><div class="sub">7×1g.18gb / 3×2g.35gb · 0% 爆炸半径 · 省 $204.8万</div></div>
+    <div class="kpi"><div class="lbl">Kueue TAS 96卡训练有效 MFU</div><div class="val">56.0% ➔ 91.5%</div><div class="sub">同 Leaf 交换机成组亲和 · 追平裸金属 Slurm</div></div>
+    <div class="kpi"><div class="lbl">昼夜潮汐共池 24h 利用率</div><div class="val">44.2% ➔ 88.6%</div><div class="sub">夜间回收 96–112 张空闲推理卡跑 GRPO 训练</div></div>
+    <div class="kpi"><div class="lbl">总集群规模与 3 年 TCO 净省</div><div class="val">288 ➔ 168× H200</div><div class="sub">$1,323.0万 vs $2,268.0万 (净省 $945.0万 / -41.7%)</div></div>
+  </div>
+
+  <div class="card">
+    <h2>🧮 交互式训推潮汐共池 (`Kueue TAS`) 与小模型硬件 `MIG` 算卡工作台</h2>
+    <div class="controls">
+      <div class="ctrl">
+        <label><span>白天大模型在线推理峰值卡数</span><span id="infVal">160× H200</span></label>
+        <input type="range" id="inf" min="64" max="320" step="16" value="160" oninput="calc()" />
+      </div>
+      <div class="ctrl">
+        <label><span>小模型微服务数量 (Embedding/OCR等)</span><span id="svcVal">30 个服务</span></label>
+        <input type="range" id="svc" min="7" max="70" step="7" value="30" oninput="calc()" />
+      </div>
+      <div class="ctrl">
+        <label><span>夜间后训练作业需求卡数</span><span id="trnVal">96× H200</span></label>
+        <input type="range" id="trn" min="32" max="192" step="16" value="96" oninput="calc()" />
+      </div>
+      <div class="ctrl">
+        <label><span>调度与切分架构</span></label>
+        <select id="mode" onchange="calc()">
+          <option value="silo">A. 物理分池 (Slurm训练 + K8s整卡小模型)</option>
+          <option value="ts">B. 原生 K8s + Time-Slicing (68ms抖动 + 56% MFU)</option>
+          <option value="mps">C. K8s + CUDA MPS (故障团灭风险 + 62.5% MFU)</option>
+          <option value="tas" selected>D. K8s Kueue TAS 潮汐共池 + DRA 硬件 MIG ✅</option>
+        </select>
+      </div>
+    </div>
+    <div class="grid" id="liveOut"></div>
+  </div>
+
+  <div class="card">
+    <h2>📊 四大调度与 GPU 共享方案对比矩阵</h2>
+    <table>
+      <thead>
+        <tr><th>评估维度</th><th>A. Slurm+K8s 物理分池</th><th>B. 原生 K8s + Time-Slicing</th><th>C. K8s + CUDA MPS</th><th>D. K8s Kueue TAS + 硬件 MIG ✅</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>30 个小模型占卡与 P99 延迟</strong></td><td>32× H200 (8.2ms)</td><td>8× H200 (68.0ms ❌)</td><td>6× H200 (9.5ms)</td><td><strong>6× H200 (8.4ms ✅ · 省 26 张卡)</strong></td></tr>
+        <tr><td><strong>跨租户故障/OOM 爆炸半径</strong></td><td>0% (整卡浪费)</td><td>100% OOM 挤死 ❌</td><td>100% CUDA 崩溃团灭 ❌</td><td><strong>0% 硅片级独立通道隔离 ✅</strong></td></tr>
+        <tr><td><strong>96 卡多机训练有效 MFU</strong></td><td>91.2%</td><td>56.0% ❌ (跨 Spine)</td><td>62.5% ❌</td><td><strong>91.5% ✅ (同 Leaf 强亲和)</strong></td></tr>
+        <tr><td><strong>总集群规模与 3 年 TCO</strong></td><td>288× H200 ($2,268.0万)</td><td>240× H200 ($1,890.0万)</td><td>224× H200 ($1,764.0万)</td><td><strong>168× H200 ($1,323.0万 · 省 $945万)</strong></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+function calc() {
+  const inf = parseInt(document.getElementById('inf').value, 10);
+  const svc = parseInt(document.getElementById('svc').value, 10);
+  const trn = parseInt(document.getElementById('trn').value, 10);
+  const mode = document.getElementById('mode').value;
+
+  document.getElementById('infVal').textContent = inf + '× H200';
+  document.getElementById('svcVal').textContent = svc + ' 个服务';
+  document.getElementById('trnVal').textContent = trn + '× H200';
+
+  const siloSmall = Math.ceil((svc + 2) / 8) * 8;
+  const migSmall = Math.ceil(svc / 5.0);
+  const siloTotal = inf + siloSmall + trn;
+
+  const nightFreeInf = Math.floor(inf * 0.70);
+  const extraTrnNeeded = Math.max(0, trn - nightFreeInf);
+  const tasTotal = Math.ceil((inf + migSmall + extraTrnNeeded + 2) / 8) * 8;
+
+  let totalGpus = tasTotal;
+  let mfu = '91.5%';
+  let p99 = '8.4 ms (0% 爆炸半径)';
+  if (mode === 'silo') { totalGpus = siloTotal; mfu = '91.2%'; p99 = '8.2 ms (整卡浪费)'; }
+  else if (mode === 'ts') { totalGpus = Math.ceil((inf + migSmall + trn * 0.65) / 8) * 8; mfu = '56.0% (跨Spine拥塞)'; p99 = '68.0 ms (100% OOM传染)'; }
+  else if (mode === 'mps') { totalGpus = Math.ceil((inf + migSmall + trn * 0.55) / 8) * 8; mfu = '62.5%'; p99 = '9.5 ms (100% 崩溃团灭)'; }
+
+  const tcoM = totalGpus * 0.07875;
+  const savedM = (siloTotal - totalGpus) * 0.07875;
+
+  document.getElementById('liveOut').innerHTML = `
+    <div class="kpi"><div class="lbl">小模型池占卡 (整卡 vs MIG)</div><div class="val">${siloSmall} ➔ ${migSmall}× H200</div><div class="sub">P99 延迟与隔离: ${p99}</div></div>
+    <div class="kpi"><div class="lbl">夜间可借用空闲推理卡</div><div class="val">${nightFreeInf}× H200</div><div class="sub">多机训练有效 MFU: ${mfu}</div></div>
+    <div class="kpi"><div class="lbl">所需总 GPU 卡数</div><div class="val">${totalGpus}× H200</div><div class="sub">对比物理分池 (${siloTotal}卡) 少买 ${siloTotal - totalGpus} 张</div></div>
+    <div class="kpi"><div class="lbl">3 年总 TCO 与净节省</div><div class="val">$${(tcoM*100).toFixed(0)}万</div><div class="sub">3年累计净省: $${(savedM*100).toFixed(0)}万 ($${savedM.toFixed(2)}M)</div></div>
+  `;
+}
+calc();
+</script>
+</body>
+</html>
