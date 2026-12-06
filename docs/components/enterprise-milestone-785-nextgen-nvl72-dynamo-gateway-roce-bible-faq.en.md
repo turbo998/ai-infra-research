@@ -1,0 +1,19 @@
+# 🏆 Historic Milestone `#785` (`400th` Interactive H5 Lab): 2026 Next-Gen Enterprise AI Infrastructure Four-Pillar Bible (`GB200/GB300 NVL72` SuperPod × `Dynamo/Mooncake` KV Fabric × `Envoy/APIM` AI Gateway × `RoCEv2/UEC` Lossless Network · `787` Bilingual Guides · `1,563` Sizers/Decks · `793` Python Models)
+
+> **Language / 语言**: [简体中文](./enterprise-milestone-785-nextgen-nvl72-dynamo-gateway-roce-bible-faq.md) | **English** · [📱 400th Interactive H5 Milestone Console](../h5/milestone-785-nextgen-nvl72-dynamo-gateway-roce-bible-lab.html) · [🧮 HTML Master Sizer](../reports/enterprise-milestone-785-nextgen-nvl72-dynamo-gateway-roce-bible.html) · [🃏 7-Card 4:5 Benchmark Deck](../reports/enterprise-milestone-785-nextgen-nvl72-dynamo-gateway-roce-bible-cards.html) · [🐍 Reproducible Python Model](../../experiments/enterprise_milestone_785_nextgen_nvl72_dynamo_gateway_roce_bible/README.md)
+
+![Historic Milestone #785: 400th H5 Lab & Next-Gen 4-Pillar AI Infrastructure Summary](../../assets/svg/enterprise-milestone-785-nextgen-nvl72-dynamo-gateway-roce-bible-faq-summary.svg)
+
+---
+
+## 1. Executive Summary (3-Minute Read)
+
+| Dimension | Option A: Legacy Colocated `H200` + `InfiniBand NDR` + Round-Robin Proxy (`320× H200` = 40 Nodes) | Option B: Tuned `H200` PD Split + `8-Rail RoCEv2` + Intelligent AI Gateway (Best for `<45 kW` Air-Cooled Rooms: `128× H200`) | Option C (`#785` Next-Gen Liquid-Cooled Blueprint): **`1× GB200/GB300 NVL72` (72-GPU SuperPod) + `Dynamo/Mooncake` + `Envoy/APIM` Gateway + `8-Rail RoCEv2/UEC`** |
+| :--- | :--- | :--- | :--- |
+| **Target Scenario** | Unoptimized clusters without semantic caching, PD split, or lossless RoCE tuning | Existing air-cooled enterprise data centers (`<45 kW/rack`) | **Flagship `3,500 QPS` (`671B/1T MoE @ 16K`) AI factories with `120–132 kW/rack` DLC liquid cooling or cloud `ND GB200 v6`** |
+| **Compound 4-Layer Acceleration** | `0%` semantic hit · `56.2%` prefix hit · cross-node EP bottleneck | `28.5%` gateway offload + `87.6%` prefix hit + `17.9 GB/s` layer-pipelined RDMA | **Adds `72-GPU 1.8 TB/s` copper NVLink domain + `NVFP4` (`4.57×` tok/s/GPU) + `17TB` Grace LPDDR5X C2C memory pool** |
+| **`P99 TTFT` & Decode `P99 ITL`** | `TTFT = 640 ms` · `ITL = 18.4 ms` (`54.3 tok/s`) | `TTFT = 175 ms` · `ITL = 11.8 ms` (`84.7 tok/s`) | **`P99 TTFT = 115 ms` · `P99 ITL = 6.8 ms` (`147.0 tok/s` per stream · `99.8%` Dual-SLA Goodput!)** |
+| **Hardware Footprint for `3,500 QPS`** | **`320× H200` (40 servers across 10 racks)** | **`2× L40S + 128× H200` (16 servers across 4 racks)** | **`2× L40S + 1× GB200 NVL72 Rack` (`72` Blackwell GPUs replace `320` H200s — `-90%` rack footprint!)** |
+| **Unit Token Cost & 3-Yr Total TCO** | `$0.064 / 1M` · **`$31.66M` 3-Yr TCO** (`$25.20M` GPU + `$6.46M` IB) | `$0.025 / 1M` · **`$12.15M` 3-Yr TCO** | **`$0.018 / 1M` (`-71.9%`) · `$8.85M` 3-Yr Total TCO (`$22.81M / -72.0%` saved over 3 years)** |
+
+> **Milestone `#785` (`400th` Interactive H5 Lab) Takeaway**: This milestone brings the repository to **`787` bilingual architecture guides (`#001–#785` + 2 flagship blueprints), `400` interactive H5 study labs, `1,563` HTML sizers & 7-card decks, and `793` reproducible Python models**. By uniting **Pillar 1 (`#783` `Envoy/Higress + APIM + LiteLLM` AI Gateway with `28.5%` Entity-Verified Semantic Cache & `87.6%` KV-Aware Routing)**, **Pillar 2 (`#782` `SGLang / vLLM v1 / TRT-LLM` + `Dynamo/Mooncake` `-96.5%` Delta KV RDMA)**, **Pillar 3 (`#781` `GB200/GB300 NVL72` `1.8 TB/s` 72-GPU Copper Domain + `NVFP4` `4.57×` MoE Speedup)**, and **Pillar 4 (`#784` Tuned 8-Rail `400G/800G RoCEv2/UEC` with `92.8%` `busbw` and `-41.5%` BOM)**, an enterprise serving `3,500 QPS` of `671B MoE @ 16K` shrinks its infrastructure from **`320× H200 + InfiniBand` (`$31.66M` 3-yr TCO)** down to **`1× GB200 NVL72 Rack + 2× L40S + Tuned RoCEv2` (`$8.85M` 3-yr TCO)**—saving **`$22.81M (-72.0%)` over 3 years**.
