@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#879 / #494 H5 Lab · 企业级十亿向量数据库（Milvus / Qdrant / OpenSearch / pgvectorscale）量化精算台</title>
+<style>
+  :root { --bg:#07111F; --card:#0F172A; --border:#1E293B; --text:#F8FAFC; --muted:#94A3B8; --blue:#38BDF8; --green:#10B981; --amber:#F59E0B; --red:#F43F5E; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; background:var(--bg); color:var(--text); padding:24px; line-height:1.6; }
+  .container { max-width:1200px; margin:0 auto; }
+  .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--blue); border-radius:14px; padding:24px; margin-bottom:20px; }
+  h1 { font-size:24px; margin-bottom:8px; }
+  .subtitle { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:18px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; }
+  .card h2 { font-size:17px; color:var(--blue); margin-bottom:14px; }
+  .kpi-row { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
+  .kpi { background:#111C33; border:1px solid var(--border); border-radius:10px; padding:14px; text-align:center; }
+  .kpi .val { font-size:24px; font-weight:700; color:var(--green); }
+  .kpi .lbl { font-size:12px; color:var(--muted); margin-top:4px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input[type=range], select { width:100%; padding:6px; background:#1E293B; color:var(--text); border:1px solid #334155; border-radius:6px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid var(--border); padding:8px 6px; text-align:left; }
+  th { color:var(--blue); }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>#879 / #494 H5 交互精学页：企业级十亿向量数据库（Matryoshka 512d + 1-Bit 二值量化 + NVMe 重打分）精算台</h1>
+    <div class="subtitle">1536d→512d 套娃降维 + 1-Bit BQ 内存粗排 (64 Bytes/条) + NVMe 精排 · 内存 9,216→320 GB (-96.5%) · TCO $4.12M → $0.44M (省 $3.68M)</div>
+  </div>
+
+  <div class="kpi-row">
+    <div class="kpi"><div class="val" id="kpiRam">320 GB</div><div class="lbl">集群总内存 (vs 9,216 GB FP32)</div></div>
+    <div class="kpi"><div class="val">97.8%</div><div class="lbl">Recall@10 召回率 (P99 8.5ms)</div></div>
+    <div class="kpi"><div class="val" id="kpiGpus">8× L40S + 4 NVMe</div><div class="lbl">Embedding + 索引硬件 (vs 24× H200)</div></div>
+    <div class="kpi"><div class="val" id="kpiSaved">-$3.68M (-89.3%)</div><div class="lbl">3 年累计节省总 TCO</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🎛️ 向量总规模与套娃截断维度滑块</h2>
+      <label>向量库总规模（十亿条 Vectors）: <strong id="vVec">1.0</strong>B 条（10亿）</label>
+      <input type="range" id="sVec" min="0.2" max="5.0" step="0.2" value="1.0" oninput="recalc()">
+
+      <label>Matryoshka 套娃截断后维度: <strong id="vDim">512</strong> 维（基线 1536 维）</label>
+      <input type="range" id="sDim" min="256" max="1024" step="256" value="512" oninput="recalc()">
+    </div>
+
+    <div class="card">
+      <h2>📊 1536d FP32 全内存 HNSW vs. 512d 1-Bit BQ + NVMe 对比表</h2>
+      <table>
+        <thead><tr><th>评估维度</th><th>1536d FP32 全内存 HNSW</th><th>✅ Matryoshka + 1-Bit BQ + NVMe</th></tr></thead>
+        <tbody>
+          <tr><td>向量索引集群总内存</td><td id="tBaseRam">9,216 GB (9.2 TB)</td><td id="tOptRam" style="color:#10B981;font-weight:700;">320 GB (-96.5%)</td></tr>
+          <tr><td>Embedding + 检索硬件</td><td id="tBaseHw">24× H200 + 36 台内存机</td><td id="tOptHw" style="color:#38BDF8;font-weight:700;">8× L40S + 4 台 NVMe 机</td></tr>
+          <tr><td>3 年总拥有成本 (TCO)</td><td id="tBaseTco">$4.12M</td><td id="tOptTco" style="color:#10B981;font-weight:700;">$0.44M (省 $3.68M)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function recalc() {
+  const vec = parseFloat(document.getElementById('sVec').value);
+  const dim = parseInt(document.getElementById('sDim').value, 10);
+  document.getElementById('vVec').textContent = vec.toFixed(1);
+  document.getElementById('vDim').textContent = dim;
+
+  const baseRam = Math.round(9216 * vec);
+  const optRam = Math.round(320 * vec * (dim / 512.0));
+  const baseTco = 4.12 * vec;
+  const optTco = 0.20 * Math.max(0.5, vec) + 0.24 * vec * (dim / 512.0);
+  const saved = baseTco - optTco;
+  const pct = ((saved / baseTco) * 100).toFixed(1);
+
+  document.getElementById('kpiRam').textContent = optRam.toLocaleString() + ' GB';
+  document.getElementById('kpiSaved').textContent = '-$' + saved.toFixed(2) + 'M (-' + pct + '%)';
+
+  document.getElementById('tBaseRam').textContent = baseRam.toLocaleString() + ' GB';
+  document.getElementById('tOptRam').textContent = optRam.toLocaleString() + ' GB';
+  document.getElementById('tBaseTco').textContent = '$' + baseTco.toFixed(2) + 'M';
+  document.getElementById('tOptTco').textContent = '$' + optTco.toFixed(2) + 'M (省 $' + saved.toFixed(2) + 'M)';
+}
+recalc();
+</script>
+</body>
+</html>
