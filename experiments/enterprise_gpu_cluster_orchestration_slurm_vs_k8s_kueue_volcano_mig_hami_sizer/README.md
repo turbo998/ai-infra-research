@@ -1,0 +1,4 @@
+# Experiment #859: Enterprise GPU Cluster Orchestration (`Slurm` vs. `K8s Kueue / Volcano / KAI` + `MIG / MPS / HAMi` Tidal Sharing) Sizer
+
+Reproduces the quantitative metrics for Guide `#859` (`enterprise-gpu-cluster-orchestration-slurm-vs-k8s-kueue-volcano-mig-hami-sizer-faq.md`):
+- **Siloed Static Clusters vs. Unified K8s `Kueue TAS + DRA + Hardware MIG` (`144× H200` → `68× H200`)**: Replaces separate Inference (`64× H200`), Training (`64× H200`), and Auxiliary 1-Model-per-GPU (`16× H200`) silos (`38.5%` average utilization) with a unified **Day/Night Tidal Preemption pool (`64× H200`) + `4× H200` `1g.18gb` Hardware MIG pool** (`28` isolated slices with `0.0%` cross-tenant Xid blast radius), lifting cluster utilization to **`84.6%`** and saving **`76× H200` (`$5.47M / -52.8%` 3-year TCO)**.

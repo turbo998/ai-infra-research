@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#859 / #474 H5 Lab · 企业级智算集群调度（Slurm vs K8s Kueue + MIG 潮汐复用）精算台</title>
+<style>
+  :root { --bg:#07111F; --card:#0F172A; --border:#1E293B; --text:#F8FAFC; --muted:#94A3B8; --blue:#38BDF8; --green:#10B981; --amber:#F59E0B; --red:#F43F5E; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; background:var(--bg); color:var(--text); padding:24px; line-height:1.6; }
+  .container { max-width:1200px; margin:0 auto; }
+  .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--blue); border-radius:14px; padding:24px; margin-bottom:20px; }
+  h1 { font-size:24px; margin-bottom:8px; }
+  .subtitle { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:18px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; }
+  .card h2 { font-size:17px; color:var(--blue); margin-bottom:14px; }
+  .kpi-row { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
+  .kpi { background:#111C33; border:1px solid var(--border); border-radius:10px; padding:14px; text-align:center; }
+  .kpi .val { font-size:24px; font-weight:700; color:var(--green); }
+  .kpi .lbl { font-size:12px; color:var(--muted); margin-top:4px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input[type=range], select { width:100%; padding:6px; background:#1E293B; color:var(--text); border:1px solid #334155; border-radius:6px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid var(--border); padding:8px 6px; text-align:left; }
+  th { color:var(--blue); }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>#859 / #474 H5 交互精学页：企业级智算集群调度（Slurm vs. K8s Kueue TAS + 硬件 MIG 潮汐复用）精算台</h1>
+    <div class="subtitle">统一 K8s 昼夜潮汐借用（64×H200 日间推理 + 夜间微调）+ 4×H200 1g.18gb 硬件 MIG 小模型池 · 144×H200 ($10.37M) → 68×H200 ($4.90M, 省 $5.47M)</div>
+  </div>
+
+  <div class="kpi-row">
+    <div class="kpi"><div class="val" id="kpiGpus">68× H200</div><div class="lbl">统一集群总卡数 (vs 144× 烟囱孤岛)</div></div>
+    <div class="kpi"><div class="val" id="kpiUtil">84.6%</div><div class="lbl">全集群 24h 平均利用率 (vs 38.5%)</div></div>
+    <div class="kpi"><div class="val" id="kpiBlast">0.0%</div><div class="lbl">跨租户切卡故障传染率 (硬件 MIG)</div></div>
+    <div class="kpi"><div class="val" id="kpiSaved">-$5.47M (-52.8%)</div><div class="lbl">3 年累计节省 GPU TCO</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🎛️ 日间推理、夜间微调与辅助小模型滑块</h2>
+      <label>日间在线大模型推理峰值卡数（H200）: <strong id="vInf">64</strong> 卡</label>
+      <input type="range" id="sInf" min="16" max="256" step="16" value="64" oninput="recalc()">
+
+      <label>夜间离线 LoRA 微调 / 评测需求卡数（H200）: <strong id="vTrain">64</strong> 卡</label>
+      <input type="range" id="sTrain" min="16" max="256" step="16" value="64" oninput="recalc()">
+
+      <label>辅助小模型数量（Embedding / Reranker / OCR）: <strong id="vAux">28</strong> 个</label>
+      <input type="range" id="sAux" min="7" max="70" step="7" value="28" oninput="recalc()">
+    </div>
+
+    <div class="card">
+      <h2>📊 烟囱孤岛分池 vs. K8s Kueue 潮汐 + 硬件 MIG 对比表</h2>
+      <table>
+        <thead><tr><th>评估维度</th><th>烟囱式物理分池基线</th><th>✅ K8s Kueue 潮汐 + 硬件 MIG</th></tr></thead>
+        <tbody>
+          <tr><td>训推大模型池卡数</td><td id="tBaseMain">128× H200</td><td id="tOptMain" style="color:#10B981;font-weight:700;">64× H200 (昼夜潮汐复用)</td></tr>
+          <tr><td>辅助小模型池卡数</td><td id="tBaseAux">16× H200</td><td id="tOptAux" style="color:#38BDF8;font-weight:700;">4× H200 (1g.18gb MIG)</td></tr>
+          <tr><td>总 GPU 采购规模</td><td id="tBaseTotal">144× H200</td><td id="tOptTotal" style="color:#10B981;font-weight:700;">68× H200 (省 76 卡)</td></tr>
+          <tr><td>3 年总拥有成本 (TCO)</td><td id="tBaseTco">$10.37M</td><td id="tOptTco" style="color:#10B981;font-weight:700;">$4.90M (省 $5.47M)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function recalc() {
+  const inf = parseInt(document.getElementById('sInf').value, 10);
+  const train = parseInt(document.getElementById('sTrain').value, 10);
+  const aux = parseInt(document.getElementById('sAux').value, 10);
+  document.getElementById('vInf').textContent = inf;
+  document.getElementById('vTrain').textContent = train;
+  document.getElementById('vAux').textContent = aux;
+
+  const baseMain = inf + train;
+  const baseAux = Math.ceil(aux / 1.75);
+  const baseTotal = baseMain + baseAux;
+  const baseTco = baseTotal * 0.072;
+
+  const optMain = Math.max(inf, train);
+  const optAux = Math.ceil(aux / 7);
+  const optTotal = optMain + optAux;
+  const optTco = optTotal * 0.072;
+  const saved = baseTco - optTco;
+  const pct = ((saved / baseTco) * 100).toFixed(1);
+
+  document.getElementById('kpiGpus').textContent = optTotal + '× H200';
+  document.getElementById('kpiSaved').textContent = '-$' + saved.toFixed(2) + 'M (-' + pct + '%)';
+
+  document.getElementById('tBaseMain').textContent = baseMain + '× H200';
+  document.getElementById('tOptMain').textContent = optMain + '× H200 (昼夜潮汐复用)';
+  document.getElementById('tBaseAux').textContent = baseAux + '× H200';
+  document.getElementById('tOptAux').textContent = optAux + '× H200 (1g.18gb MIG)';
+  document.getElementById('tBaseTotal').textContent = baseTotal + '× H200';
+  document.getElementById('tOptTotal').textContent = optTotal + '× H200 (省 ' + (baseTotal - optTotal) + ' 卡)';
+  document.getElementById('tBaseTco').textContent = '$' + baseTco.toFixed(2) + 'M';
+  document.getElementById('tOptTco').textContent = '$' + optTco.toFixed(2) + 'M (省 $' + saved.toFixed(2) + 'M)';
+}
+recalc();
+</script>
+</body>
+</html>
