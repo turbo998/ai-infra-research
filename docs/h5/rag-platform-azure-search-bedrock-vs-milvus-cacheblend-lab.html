@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#858 / #473 H5 Lab · 企业级知识库 RAG 平台选型与 CacheBlend 容量精算台</title>
+<style>
+  :root { --bg:#07111F; --card:#0F172A; --border:#1E293B; --text:#F8FAFC; --muted:#94A3B8; --blue:#38BDF8; --green:#10B981; --amber:#F59E0B; --red:#F43F5E; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; background:var(--bg); color:var(--text); padding:24px; line-height:1.6; }
+  .container { max-width:1200px; margin:0 auto; }
+  .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--blue); border-radius:14px; padding:24px; margin-bottom:20px; }
+  h1 { font-size:24px; margin-bottom:8px; }
+  .subtitle { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:18px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; }
+  .card h2 { font-size:17px; color:var(--blue); margin-bottom:14px; }
+  .kpi-row { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
+  .kpi { background:#111C33; border:1px solid var(--border); border-radius:10px; padding:14px; text-align:center; }
+  .kpi .val { font-size:24px; font-weight:700; color:var(--green); }
+  .kpi .lbl { font-size:12px; color:var(--muted); margin-top:4px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input[type=range], select { width:100%; padding:6px; background:#1E293B; color:var(--text); border:1px solid #334155; border-radius:6px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid var(--border); padding:8px 6px; text-align:left; }
+  th { color:var(--blue); }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>#858 / #473 H5 交互精学页：企业级 RAG 平台（Azure AI Search / Bedrock vs. DiskANN + Reranker + CacheBlend）精算台</h1>
+    <div class="subtitle">三阶漏斗（BM25+DiskANN 内存压缩 92.5% → 4×L40S Rerank 剪枝 60% 噪声 → 16×H200 CacheBlend 85.4% KV 复用）· 64×H200 ($4.61M) → 20 GPUs ($1.25M)</div>
+  </div>
+
+  <div class="kpi-row">
+    <div class="kpi"><div class="val" id="kpiRam">96 GB</div><div class="lbl">向量索引内存 (vs 1,280 GB HNSW)</div></div>
+    <div class="kpi"><div class="val" id="kpiF1">94.2%</div><div class="lbl">答案准确率 F1 (vs 74.5% 无重排)</div></div>
+    <div class="kpi"><div class="val" id="kpiGpus">16 H200 + 4 L40S</div><div class="lbl">推荐混合 GPU 池 (vs 64× H200)</div></div>
+    <div class="kpi"><div class="val" id="kpiSaved">-$3.36M (-72.9%)</div><div class="lbl">3 年累计节省 TCO</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🎛️ 企业知识库规模与三阶 RAG 漏斗滑块</h2>
+      <label>向量文档切片总数（百万 Chunks）: <strong id="vChunks">200</strong>M</label>
+      <input type="range" id="sChunks" min="20" max="500" step="20" value="200" oninput="recalc()">
+
+      <label>知识库问答并发吞吐（RAG QA QPS）: <strong id="vQps">160</strong> QPS</label>
+      <input type="range" id="sQps" min="20" max="400" step="20" value="160" oninput="recalc()">
+
+      <label>检索 + 重排 + KV 缓存架构模式:</label>
+      <select id="sMode" onchange="recalc()">
+        <option value="opt" selected>✅ DiskANN + 4×L40S Rerank (Top-6) + CacheBlend (85.4% KV 复用)</option>
+        <option value="cloud">☁️ Azure AI Search + Foundry IQ / Bedrock KB (托管免运维)</option>
+        <option value="base">⛔ 全内存 HNSW + 无重排塞入 Top-20 + 无缓存 LLM</option>
+      </select>
+    </div>
+
+    <div class="card">
+      <h2>📊 多架构容量、准确率与 3 年 TCO 实时对比表</h2>
+      <table>
+        <thead><tr><th>评估维度</th><th>全内存无重排基线</th><th>当前所选架构</th></tr></thead>
+        <tbody>
+          <tr><td>向量索引内存占用</td><td id="tBaseRam">1,280 GB</td><td id="tOptRam" style="color:#10B981;font-weight:700;">96 GB (-92.5%)</td></tr>
+          <tr><td>答案准确率 (Grounded F1)</td><td>74.5%</td><td id="tOptF1" style="color:#38BDF8;font-weight:700;">94.2% (+19.7 pts)</td></tr>
+          <tr><td>推理 GPU 规模</td><td id="tBaseGpus">64× H200</td><td id="tOptGpus" style="color:#10B981;font-weight:700;">16× H200 + 4× L40S</td></tr>
+          <tr><td>3 年总拥有成本 (TCO)</td><td id="tBaseTco">$4.61M</td><td id="tOptTco" style="color:#10B981;font-weight:700;">$1.25M (省 $3.36M)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function recalc() {
+  const chunks = parseInt(document.getElementById('sChunks').value, 10);
+  const qps = parseInt(document.getElementById('sQps').value, 10);
+  const mode = document.getElementById('sMode').value;
+  document.getElementById('vChunks').textContent = chunks;
+  document.getElementById('vQps').textContent = qps;
+
+  const scaleC = chunks / 200.0;
+  const scaleQ = qps / 160.0;
+  const baseRam = Math.round(1280 * scaleC);
+  const baseH200 = Math.max(8, Math.ceil((64 * scaleQ) / 4) * 4);
+  const baseTco = baseH200 * 0.072;
+
+  let optRam = Math.round(96 * scaleC);
+  let f1 = '94.2% (+19.7 pts)';
+  let gpuText = '';
+  let optTco = 0;
+
+  if (mode === 'opt') {
+    const h200 = Math.max(4, Math.ceil((16 * scaleQ) / 4) * 4);
+    const l40s = Math.max(2, Math.ceil((4 * scaleQ) / 2) * 2);
+    gpuText = h200 + ' H200 + ' + l40s + ' L40S';
+    optTco = h200 * 0.072 + l40s * 0.025;
+  } else if (mode === 'cloud') {
+    optRam = 0;
+    f1 = '91.8% (+17.3 pts)';
+    gpuText = '托管 PaaS (Azure AI Search + PTU)';
+    optTco = 0.85 * scaleC + 1.30 * scaleQ;
+  } else {
+    optRam = baseRam;
+    f1 = '74.5% (无重排基线)';
+    gpuText = baseH200 + '× H200';
+    optTco = baseTco;
+  }
+
+  const saved = baseTco - optTco;
+  const pct = baseTco > 0 ? ((saved / baseTco) * 100).toFixed(1) : '0.0';
+  document.getElementById('kpiRam').textContent = mode === 'cloud' ? 'PaaS 托管' : optRam + ' GB';
+  document.getElementById('kpiF1').textContent = f1.split(' ')[0];
+  document.getElementById('kpiGpus').textContent = gpuText;
+  document.getElementById('kpiSaved').textContent = (saved >= 0 ? '-$' : '+$') + Math.abs(saved).toFixed(2) + 'M (' + pct + '%)';
+
+  document.getElementById('tBaseRam').textContent = baseRam.toLocaleString() + ' GB';
+  document.getElementById('tOptRam').textContent = mode === 'cloud' ? '托管高密度索引' : optRam + ' GB (-92.5%)';
+  document.getElementById('tOptF1').textContent = f1;
+  document.getElementById('tBaseGpus').textContent = baseH200 + '× H200';
+  document.getElementById('tOptGpus').textContent = gpuText;
+  document.getElementById('tBaseTco').textContent = '$' + baseTco.toFixed(2) + 'M';
+  document.getElementById('tOptTco').textContent = '$' + optTco.toFixed(2) + 'M (省 $' + saved.toFixed(2) + 'M)';
+}
+recalc();
+</script>
+</body>
+</html>
