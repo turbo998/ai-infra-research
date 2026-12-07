@@ -1,0 +1,4 @@
+# Experiment #862: Enterprise Multi-Tenant `Multi-LoRA` Serving (`Dedicated Cloud/Self-Hosted Instances` vs. `Shared vLLM V1 + S-LoRA Unified Paging + BGMV Pool`) Sizer
+
+Reproduces the quantitative metrics for Guide `#862` (`enterprise-multi-lora-serving-cloud-dedicated-vs-vllm-slora-bgmv-pool-sizer-faq.md`):
+- **Dedicated Per-Tenant Deployments vs. Shared `vLLM V1 + S-LoRA` Pool (`120` Tenant LoRAs · `24` Concurrently Active · `400 QPS` Aggregate)**: Deploying a dedicated `4× H200` `70B` replica per active tenant (`24 × 4 = 96× H200`) costs `$6.91M` over 3 years because each tenant duplicates the `70 GB` base weights. By consolidating onto **`6` shared `4× H200` replicas (`24× H200` total) running `vLLM V1 + S-LoRA Unified Paging + Multi-LoRA BGMV`**, all `120` rank-`32` adapters (`180 MB` each) reside in Host Pinned DDR5 with `32` hot slots in HBM (`2.4ms` PCIe Gen5 hot-swap vs. `18.0s` cold reload), saving **`72× H200` (`$5.18M / -75.0%` 3-year TCO)**.
