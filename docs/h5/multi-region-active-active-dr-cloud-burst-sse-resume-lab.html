@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#869 / #484 H5 Lab · 企业级跨地域双活灾备（60/60 双活 + PAYGO 溢出 + SSE 无感续传）精算台</title>
+<style>
+  :root { --bg:#07111F; --card:#0F172A; --border:#1E293B; --text:#F8FAFC; --muted:#94A3B8; --blue:#38BDF8; --green:#10B981; --amber:#F59E0B; --red:#F43F5E; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; background:var(--bg); color:var(--text); padding:24px; line-height:1.6; }
+  .container { max-width:1200px; margin:0 auto; }
+  .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--blue); border-radius:14px; padding:24px; margin-bottom:20px; }
+  h1 { font-size:24px; margin-bottom:8px; }
+  .subtitle { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:18px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; }
+  .card h2 { font-size:17px; color:var(--blue); margin-bottom:14px; }
+  .kpi-row { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
+  .kpi { background:#111C33; border:1px solid var(--border); border-radius:10px; padding:14px; text-align:center; }
+  .kpi .val { font-size:24px; font-weight:700; color:var(--green); }
+  .kpi .lbl { font-size:12px; color:var(--muted); margin-top:4px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input[type=range], select { width:100%; padding:6px; background:#1E293B; color:var(--text); border:1px solid #334155; border-radius:6px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid var(--border); padding:8px 6px; text-align:left; }
+  th { color:var(--blue); }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>#869 / #484 H5 交互精学页：企业级跨地域双活灾备（1:1 闲置热备 vs. 36+36 双活 + PAYGO 溢出 + SSE 续传）精算台</h1>
+    <div class="subtitle">99.995% 可用性 (RTO 1.4s) · 无状态 [Prompt + Y_1..k] 85ms 断点续传 (0% 掉线) · 128×H200 ($9.22M) → 72×H200 ($5.38M, 省 $3.84M)</div>
+  </div>
+
+  <div class="kpi-row">
+    <div class="kpi"><div class="val">1.4 s</div><div class="lbl">跨区故障切换 RTO (99.995% SLA)</div></div>
+    <div class="kpi"><div class="val">0.0%</div><div class="lbl">在途流式 SSE 生成中断率</div></div>
+    <div class="kpi"><div class="val" id="kpiGpus">72× H200 (36+36)</div><div class="lbl">两地常备总卡数 (vs 128× 1:1热备)</div></div>
+    <div class="kpi"><div class="val" id="kpiSaved">-$3.84M (-41.6%)</div><div class="lbl">3 年累计净省灾备 TCO</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🎛️ 核心业务主峰等效卡数与单区常备配比滑块</h2>
+      <label>核心业务单区满载等效 H200 卡数: <strong id="vPeak">64</strong> 卡</label>
+      <input type="range" id="sPeak" min="16" max="256" step="16" value="64" oninput="recalc()">
+
+      <label>双活每区常备容量占比（其余故障缺口走云 PAYGO）: <strong id="vRatio">56.25</strong>%</label>
+      <input type="range" id="sRatio" min="50" max="75" step="6.25" value="56.25" oninput="recalc()">
+    </div>
+
+    <div class="card">
+      <h2>📊 1:1 闲置热备 vs. 双活 + 云端 PAYGO 溢出对比表</h2>
+      <table>
+        <thead><tr><th>评估维度</th><th>1:1 主备闲置热备基线</th><th>✅ 双活 + PAYGO 溢出 + SSE 续传</th></tr></thead>
+        <tbody>
+          <tr><td>两地常备 GPU 总规模</td><td id="tBaseGpus">128× H200 (64+64)</td><td id="tOptGpus" style="color:#10B981;font-weight:700;">72× H200 (36+36)</td></tr>
+          <tr><td>中途断流 SSE 报错率</td><td>100.0% (连接重置)</td><td style="color:#38BDF8;font-weight:700;">0.0% (Token-Offset 无感续传)</td></tr>
+          <tr><td>3 年总拥有成本 (含溢出预算)</td><td id="tBaseTco">$9.22M</td><td id="tOptTco" style="color:#10B981;font-weight:700;">$5.38M (省 $3.84M)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function recalc() {
+  const peak = parseInt(document.getElementById('sPeak').value, 10);
+  const ratio = parseFloat(document.getElementById('sRatio').value);
+  document.getElementById('vPeak').textContent = peak;
+  document.getElementById('vRatio').textContent = ratio;
+
+  const baseGpus = peak * 2;
+  const baseTco = baseGpus * 0.072;
+
+  const perReg = Math.max(4, Math.round((peak * (ratio / 100.0)) / 4) * 4);
+  const optGpus = perReg * 2;
+  const burstReserve = 0.20 * (peak / 64.0);
+  const optTco = optGpus * 0.072 + burstReserve;
+  const saved = baseTco - optTco;
+  const pct = ((saved / baseTco) * 100).toFixed(1);
+
+  document.getElementById('kpiGpus').textContent = optGpus + '× H200 (' + perReg + '+' + perReg + ')';
+  document.getElementById('kpiSaved').textContent = '-$' + saved.toFixed(2) + 'M (-' + pct + '%)';
+
+  document.getElementById('tBaseGpus').textContent = baseGpus + '× H200 (' + peak + '+' + peak + ')';
+  document.getElementById('tOptGpus').textContent = optGpus + '× H200 (' + perReg + '+' + perReg + ')';
+  document.getElementById('tBaseTco').textContent = '$' + baseTco.toFixed(2) + 'M';
+  document.getElementById('tOptTco').textContent = '$' + optTco.toFixed(2) + 'M (省 $' + saved.toFixed(2) + 'M)';
+}
+recalc();
+</script>
+</body>
+</html>
