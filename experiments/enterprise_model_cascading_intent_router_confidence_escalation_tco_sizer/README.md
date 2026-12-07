@@ -1,0 +1,4 @@
+# Experiment #866: Enterprise Model Cascading & Intent Routing (`Monolithic 671B` vs. `3-Tier 4×L40S Router + 8×H200 32B + 12×H200 671B Escalation`) Sizer
+
+Reproduces the quantitative metrics for Guide `#866` (`enterprise-model-cascading-intent-router-confidence-escalation-tco-sizer-faq.md`):
+- **Monolithic `671B` vs. 3-Tier Confidence-Calibrated Model Cascade (`1,200 QPS` Omni-Channel Helpdesk)**: Routing `100%` of customer queries to a `671B` flagship model yields `3,850ms` average latency and burns `96× H200` (`$6.91M`). By cascading **`45%` deterministic FAQ/status intents on `4× L40S` (`18ms`), `40%` standard troubleshooting on `8× H200` (`Qwen2.5-32B-FP8` with logprob entropy gate $H(p) < 0.35$ in `420ms`), and escalating only `15%` hard cases to `12× H200` (`671B`)**, weighted average E2EL drops to **`580ms` (`-84.9%`)**, resolution accuracy rises to **`95.6%`**, and 3-year GPU TCO drops to **`$1.54M` (saving `$5.37M / -77.7%`)**.
