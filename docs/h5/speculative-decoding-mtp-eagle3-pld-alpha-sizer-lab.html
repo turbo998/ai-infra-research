@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+  <title>#849 投机解码全家族选型 (DeepSeek MTP vs EAGLE-3 vs PLD vs Draft-Target) 与接受率 α 交互精读实验室</title>
+  <style>
+    :root { --bg:#07111F; --panel:#0F1D33; --border:#1E3A5F; --cyan:#38BDF8; --green:#10B981; --amber:#F59E0B; --rose:#F43F5E; --text:#F8FAFC; --muted:#94A3B8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { background:var(--bg); color:var(--text); font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; padding:24px; line-height:1.6; }
+    .container { max-width:1260px; margin:0 auto; }
+    .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--cyan); border-radius:14px; padding:24px; margin-bottom:20px; }
+    .badge { display:inline-block; background:rgba(56,189,248,0.15); color:var(--cyan); border:1px solid var(--cyan); border-radius:999px; padding:4px 12px; font-size:12px; font-weight:700; margin-bottom:8px; }
+    h1 { font-size:23px; margin-bottom:8px; }
+    .sub { color:var(--muted); font-size:14px; }
+    .grid { display:grid; grid-template-columns:1.05fr 1.35fr; gap:20px; margin-bottom:20px; }
+    @media(max-width:960px){ .grid { grid-template-columns:1fr; } }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:20px; }
+    .card h2 { font-size:17px; color:var(--cyan); margin-bottom:14px; }
+    .control { margin-bottom:13px; }
+    .control label { display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px; }
+    .control input[type=range], .control select { width:100%; accent-color:var(--cyan); background:#091322; color:var(--text); border:1px solid var(--border); padding:6px; border-radius:6px; }
+    .kpi-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:16px; }
+    @media(max-width:680px){ .kpi-grid { grid-template-columns:1fr; } }
+    .kpi { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; }
+    .kpi .label { font-size:11.5px; color:var(--muted); }
+    .kpi .val { font-size:20px; font-weight:700; color:var(--green); margin-top:4px; }
+    .kpi .delta { font-size:11.5px; color:var(--cyan); margin-top:2px; }
+    .svg-box { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; margin-top:10px; overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+    th, td { border-bottom:1px solid var(--border); padding:9px 8px; text-align:left; }
+    th { color:var(--cyan); }
+    .nav { margin-top:16px; display:flex; gap:14px; flex-wrap:wrap; font-size:13px; }
+    .nav a { color:var(--cyan); text-decoration:none; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <span class="badge">#849 INTERACTIVE H5 LAB (#464) · SPECULATIVE DECODING (MTP / EAGLE-3 / PLD / DRAFT-TARGET) &amp; ALPHA SIZER</span>
+    <h1>企业级投机解码全家族选型（`DeepSeek MTP` vs. `EAGLE-3` vs. `PLD` vs. `Draft-Target`）与接受率 $\alpha$ 手算沙盘</h1>
+    <p class="sub">面向 Cloud &amp; AI Solution Architect：拖动投机接受率 α 与候选步数 K，实时计算每步期望生成词数 E[τ] = (1 - α^{K+1})/(1 - α)、单用户流式速率 (172 tok/s)、Little's Law 在途并发缩减与 3 年 TCO。</p>
+  </div>
+
+  <div class="grid">
+    <div class="card" style="margin-bottom:0;">
+      <h2>🎛️ 投机引擎架构、单词接受率 α 与草拟步数 K 参数</h2>
+      <div class="control">
+        <label><span>交互池峰值请求率 Peak QPS</span><strong id="qpsVal">450 QPS</strong></label>
+        <input type="range" id="qps" min="100" max="900" step="50" value="450" />
+      </div>
+      <div class="control">
+        <label><span>单步草拟候选 Token 步数 K (Speculative Lookahead Steps)</span><strong id="kVal">K = 3 步 (连同原词验证 4 词)</strong></label>
+        <input type="range" id="kSteps" min="1" max="6" step="1" value="3" />
+      </div>
+      <div class="control">
+        <label><span>单 Token 平均接受率 α (Acceptance Probability)</span><strong id="alphaVal">α = 0.82 (高匹配代码/RAG/MTP)</strong></label>
+        <input type="range" id="alpha" min="0.40" max="0.92" step="0.02" value="0.82" />
+      </div>
+      <div class="control">
+        <label><span>投机解码引擎类型 (Speculative Engine Architecture)</span></label>
+        <select id="engine">
+          <option value="routed" selected>✅ 任务感知混合路由：PLD N-gram (0GB) + DeepSeek MTP / EAGLE-3 (2.45× 净提速)</option>
+          <option value="mtp">📘 DeepSeek 原生 MTP 多词预测头 (0.40ms 1层头, α≈0.81)</option>
+          <option value="eagle3">📗 EAGLE-3 特征级树状投机头 (+2.4GB 显存, 0.45ms, α≈0.78)</option>
+          <option value="draft7b">⚠️ 传统独立 7B Draft + 70B Target (+14GB 显存, 3.8ms 32层串行草拟开销)</option>
+          <option value="none">⛔ 关闭投机解码 (K=0 标准逐词自回归：14.2ms TPOT, 64×H200)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:0;">
+      <h2>📊 实时每步期望出词数 $\mathbb{E}[\tau]$、净加速比、TPOT 与集群 TCO</h2>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="label">每步期望生成词数 E[τ]</div>
+          <div class="val" id="etauOut">2.82 词 / 步</div>
+          <div class="delta" id="etauDelta">公式: (1 - α^{K+1}) / (1 - α)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">扣除草拟开销后净加速比</div>
+          <div class="val" id="speedupOut" style="color:var(--cyan);">2.45× 提速</div>
+          <div class="delta" id="speedupDelta">单步草拟开销仅 0.25ms</div>
+        </div>
+        <div class="kpi">
+          <div class="label">用户感知流式延迟与速率</div>
+          <div class="val" id="tpotOut">5.8 ms (172 tok/s)</div>
+          <div class="delta">对比标准自回归 14.2ms (70.4 tok/s)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Little's Law 在途并发缩减</div>
+          <div class="val" id="llSaveOut">-59.1% 活跃流</div>
+          <div class="delta">请求快 2.45× 结束，提前释放 KV 显存!</div>
+        </div>
+        <div class="kpi">
+          <div class="label">承载 450 QPS 所需 GPU 规模</div>
+          <div class="val" id="gpuOut">28× H200</div>
+          <div class="delta" id="gpuDelta">对比无投机基线 64× H200 (-56.2%)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">3 年集群 TCO 与净节省</div>
+          <div class="val" id="tcoOut">$2.02M (-$2.59M)</div>
+          <div class="delta">100% 数学无损拒绝采样</div>
+        </div>
+      </div>
+
+      <!-- Inline SVG: Expected Tokens E[tau] & Net Speedup vs Acceptance Rate Alpha -->
+      <div class="svg-box">
+        <svg viewBox="0 0 640 210" width="100%" height="210" font-family="'Segoe UI','PingFang SC',sans-serif">
+          <text x="12" y="20" fill="#38BDF8" font-size="13" font-weight="700">图 1：四大投机解码路线净加速比对比：为什么 PLD/MTP/EAGLE-3 完胜传统独立 7B 小模型？</text>
+          <rect x="12" y="30" width="612" height="168" rx="8" fill="#0B1628" stroke="#1E3A5F" />
+
+          <!-- Horizontal Comparison Bars -->
+          <text x="24" y="64" fill="#6EE7B7" font-size="11.5" font-weight="700">① Prompt Lookup PLD (0GB 显存, α=0.84)</text>
+          <rect x="275" y="50" width="285" height="18" rx="4" fill="#10B981" />
+          <text x="568" y="64" fill="#6EE7B7" font-size="11.5" font-weight="700">2.65× (5.4ms)</text>
+
+          <text x="24" y="96" fill="#38BDF8" font-size="11.5" font-weight="700">② DeepSeek 原生 MTP (1层头, α=0.81)</text>
+          <rect x="275" y="82" width="256" height="18" rx="4" fill="#38BDF8" />
+          <text x="538" y="96" fill="#38BDF8" font-size="11.5" font-weight="700">2.38× (6.0ms)</text>
+
+          <text x="24" y="128" fill="#FBBF24" font-size="11.5" font-weight="700">③ EAGLE-3 特征草稿头 (+2.4GB, α=0.78)</text>
+          <rect x="275" y="114" width="241" height="18" rx="4" fill="#F59E0B" />
+          <text x="524" y="128" fill="#FBBF24" font-size="11.5" font-weight="700">2.24× (6.3ms)</text>
+
+          <text x="24" y="160" fill="#FDA4AF" font-size="11.5" font-weight="700">④ 传统独立 7B Draft (+14GB, 32层串行)</text>
+          <rect x="275" y="146" width="156" height="18" rx="4" fill="#F43F5E" />
+          <text x="438" y="160" fill="#FDA4AF" font-size="11.5" font-weight="700">1.45× (9.8ms)</text>
+
+          <text x="24" y="186" fill="#94A3B8" font-size="11">• 手算定律：单步读 1 次主模型权重同时验证 K+1 个词，通过 Little's Law 直接砍掉 59% 在途 KV 并发！</text>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>📐 四大投机解码引擎工程选型矩阵</h2>
+    <table>
+      <thead>
+        <tr><th>投机解码技术</th><th>额外显存开销</th><th>单步草拟延迟</th><th>典型接受率 α</th><th>净提速与最佳场景</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Prompt Lookup (PLD / N-gram)</strong></td><td><strong>0.0 GB</strong></td><td><strong>&lt; 0.05 ms</strong></td><td><strong>0.84</strong></td><td><strong>2.65× · 代码编辑/RAG原文引用/JSON抽取</strong></td></tr>
+        <tr><td><strong>DeepSeek 原生 MTP</strong></td><td>+14 GB (671B)</td><td>0.40 ms (1层)</td><td>0.81</td><td><strong>2.38× · DeepSeek-V3/R1 671B 生产主力</strong></td></tr>
+        <tr><td><strong>EAGLE-3 特征级投机头</strong></td><td><strong>+2.4 GB</strong></td><td><strong>0.45 ms (1层)</strong></td><td><strong>0.78</strong></td><td><strong>2.24× · Llama-70B/405B &amp; Qwen 稠密模型</strong></td></tr>
+        <tr><td>⛔ 传统独立 7B Draft 模型</td><td>+14 GB + 独立KV</td><td>3.80 ms (32层)</td><td>0.68</td><td>1.45× · 串行层数太深，已被 EAGLE-3/MTP 取代</td></tr>
+      </tbody>
+    </table>
+    <div class="nav">
+      <a href="../components/enterprise-speculative-decoding-mtp-eagle3-pld-acceptance-alpha-sizer-faq.md">📘 中文深度 FAQ 指南</a>
+      <a href="../components/enterprise-speculative-decoding-mtp-eagle3-pld-acceptance-alpha-sizer-faq.en.md">📗 English FAQ Guide</a>
+      <a href="../reports/enterprise-speculative-decoding-mtp-eagle3-pld-acceptance-alpha-sizer.html">🧮 独立 HTML Sizer</a>
+      <a href="../reports/enterprise-speculative-decoding-mtp-eagle3-pld-acceptance-alpha-sizer-cards.html">📊 7-Card 测评简报</a>
+      <a href="index.html">🏠 返回 H5 精学馆首页</a>
+    </div>
+  </div>
+</div>
+
+<script>
+  function update() {
+    const qps = parseFloat(document.getElementById('qps').value);
+    const k = parseInt(document.getElementById('kSteps').value, 10);
+    const alpha = parseFloat(document.getElementById('alpha').value);
+    const engine = document.getElementById('engine').value;
+
+    document.getElementById('qpsVal').textContent = qps + ' QPS';
+    document.getElementById('kVal').textContent = 'K = ' + k + ' 步 (连同原词验证 ' + (k + 1) + ' 词)';
+    document.getElementById('alphaVal').textContent = 'α = ' + alpha.toFixed(2);
+
+    let etau = (1 - Math.pow(alpha, k + 1)) / (1 - alpha);
+    let draftOverhead = 0.04 * k;
+    if (engine === 'draft7b') draftOverhead = 0.16 * k;
+    else if (engine === 'none') {
+      etau = 1.0;
+      draftOverhead = 0.0;
+    }
+
+    const speedup = engine === 'none' ? 1.0 : Math.max(1.0, etau / (1 + draftOverhead));
+    const tpot = 14.2 / speedup;
+    const userTps = 1000.0 / tpot;
+    const llSave = Math.max(0, (1 - 1 / speedup) * 100.0);
+
+    const scale = qps / 450.0;
+    const baseGpus = Math.round(64 * scale);
+    const curGpus = Math.max(8, Math.round(baseGpus / (speedup * 0.93)));
+    const curTco = curGpus * 0.072;
+    const saved = Math.max(0, baseGpus * 0.072 - curTco);
+
+    document.getElementById('etauOut').textContent = etau.toFixed(2) + ' 词 / 步';
+    document.getElementById('speedupOut').textContent = speedup.toFixed(2) + '× 提速';
+    document.getElementById('tpotOut').textContent = tpot.toFixed(1) + ' ms (' + Math.round(userTps) + ' tok/s)';
+    document.getElementById('llSaveOut').textContent = '-' + llSave.toFixed(1) + '% 活跃流';
+    document.getElementById('gpuOut').textContent = curGpus + '× H200';
+    document.getElementById('gpuDelta').textContent = '对比无投机基线 ' + baseGpus + '× H200';
+    document.getElementById('tcoOut').textContent = '$' + curTco.toFixed(2) + 'M (-$' + saved.toFixed(2) + 'M)';
+  }
+
+  ['qps','kSteps','alpha','engine'].forEach(id => document.getElementById(id).addEventListener('input', update));
+  update();
+</script>
+</body>
+</html>
