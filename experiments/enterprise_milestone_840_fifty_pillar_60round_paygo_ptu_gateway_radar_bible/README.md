@@ -1,0 +1,5 @@
+# Experiment #840: Historic 60-Round Milestone (`#840` · `842` Bilingual Guides · `455th` H5 Lab) — 50-Pillar Chief SA Master Bible & PAYGO/PTU/K8s TCO Sizer
+
+Reproduces the quantitative metrics for Milestone Guide `#840` (`enterprise-milestone-840-fifty-pillar-60round-paygo-ptu-gateway-radar-bible-faq.md`):
+- **Serverless PAYGO vs. Provisioned PTU vs. Self-Hosted K8s (`vLLM V1 / SGLang`) Two-Inflection Model**: Establishes the exact utilization crossovers at **`u_1 = 28.0%`** (PAYGO → Reserved PTU with 80%+ Prefix Cache discount) and **`u_2 = 56.0%`** (PTU → Self-Hosted K8s + PAYGO P20 burst), cutting 3-year token spend by **`-64.2%`**.
+- **50-Pillar, 60-Round (`#781–#840`) Master Enterprise AI Factory Ledger**: Unites Pillars 1–46 (`#781–#835`) with Pillar 47 (`#836` 3-Watermark Sizer), Pillar 48 (`#837` Elastic PD Disaggregation), Pillar 49 (`#838` Attention-DP×EP + Adaptive MTP), and Pillar 50 (`#839` 8-Rail RoCEv2 + GPUDirect `busbw`), compressing global fleet size from **`4,752× H200` (`$370.53M`) to `1,412× GPUs` (`$110.75M`)**, eliminating **`3,340` GPUs (`-70.3%`)** and saving **`$259.76M` (`-70.1%`) over 3 years**.
