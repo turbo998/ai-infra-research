@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+  <title>#843 前缀缓存 (RadixAttention)、非前缀 KV 复用 (CacheBlend) 与静态置顶 Prompt 交互精读实验室</title>
+  <style>
+    :root { --bg:#07111F; --panel:#0F1D33; --border:#1E3A5F; --cyan:#38BDF8; --green:#10B981; --amber:#F59E0B; --rose:#F43F5E; --text:#F8FAFC; --muted:#94A3B8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { background:var(--bg); color:var(--text); font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; padding:24px; line-height:1.6; }
+    .container { max-width:1260px; margin:0 auto; }
+    .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--cyan); border-radius:14px; padding:24px; margin-bottom:20px; }
+    .badge { display:inline-block; background:rgba(56,189,248,0.15); color:var(--cyan); border:1px solid var(--cyan); border-radius:999px; padding:4px 12px; font-size:12px; font-weight:700; margin-bottom:8px; }
+    h1 { font-size:23px; margin-bottom:8px; }
+    .sub { color:var(--muted); font-size:14px; }
+    .grid { display:grid; grid-template-columns:1.05fr 1.35fr; gap:20px; margin-bottom:20px; }
+    @media(max-width:960px){ .grid { grid-template-columns:1fr; } }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:20px; }
+    .card h2 { font-size:17px; color:var(--cyan); margin-bottom:14px; }
+    .control { margin-bottom:13px; }
+    .control label { display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px; }
+    .control input[type=range], .control select { width:100%; accent-color:var(--cyan); background:#091322; color:var(--text); border:1px solid var(--border); padding:6px; border-radius:6px; }
+    .kpi-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:16px; }
+    @media(max-width:680px){ .kpi-grid { grid-template-columns:1fr; } }
+    .kpi { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; }
+    .kpi .label { font-size:11.5px; color:var(--muted); }
+    .kpi .val { font-size:20px; font-weight:700; color:var(--green); margin-top:4px; }
+    .kpi .delta { font-size:11.5px; color:var(--cyan); margin-top:2px; }
+    .svg-box { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; margin-top:10px; overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+    th, td { border-bottom:1px solid var(--border); padding:9px 8px; text-align:left; }
+    th { color:var(--cyan); }
+    .nav { margin-top:16px; display:flex; gap:14px; flex-wrap:wrap; font-size:13px; }
+    .nav a { color:var(--cyan); text-decoration:none; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <span class="badge">#843 INTERACTIVE H5 LAB (#458) · RADIX PREFIX CACHING, CACHEBLEND KV FUSION &amp; PROMPT LAYOUT SIZER</span>
+    <h1>企业级前缀缓存（RadixAttention）、非前缀块 KV 拼接（CacheBlend）与静态置顶 Prompt 精算沙盘</h1>
+    <p class="sub">面向 Cloud &amp; AI Solution Architect：直观演示“第 1 行放动态时间戳导致后方 24K KV 100% 失效”的链式哈希崩溃机理，实时测算静态置顶 + KV 粘性路由 + CacheBlend 15% 选择性重算对 TTFT 与 GPU 规模的压缩收益。</p>
+  </div>
+
+  <div class="grid">
+    <div class="card" style="margin-bottom:0;">
+      <h2>🎛️ Prompt 结构布局、网关路由与非前缀 KV 拼接参数</h2>
+      <div class="control">
+        <label><span>峰值并发请求率 Peak QPS</span><strong id="qpsVal">500 QPS</strong></label>
+        <input type="range" id="qps" min="100" max="1000" step="50" value="500" />
+      </div>
+      <div class="control">
+        <label><span>单请求总输入长度 S_in (System + Tools + RAG + Query)</span><strong id="sinVal">24,576 Tokens (24K)</strong></label>
+        <input type="range" id="sin" min="4096" max="65536" step="2048" value="24576" />
+      </div>
+      <div class="control">
+        <label><span>Prompt 排布与 KV 缓存架构等级 (Caching Maturity Stage)</span></label>
+        <select id="stage">
+          <option value="s3" selected>✅ Stage 3 (黄金目标)：静态前缀置顶 + Envoy GIE KV 粘性路由 + CacheBlend (89.4% 命中)</option>
+          <option value="s2">📘 Stage 2：静态前缀置顶 + Envoy GIE KV 粘性路由 (仅标准前缀树，68.5% 命中)</option>
+          <option value="s1">⚠️ Stage 1：静态前缀置顶 + 无状态轮询网关 Round-Robin (跨副本缓存分散，42.0% 命中)</option>
+          <option value="s0">⛔ Stage 0 (事故基线)：第 1 行插入动态时间戳 + 无序 RAG 块 (链式哈希全灭，仅 14.5% 命中!)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:0;">
+      <h2>📊 实时有效 KV 命中率、每请求重算 Token 数、P99 TTFT 与 3 年 TCO</h2>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="label">综合有效 KV 缓存复用率</div>
+          <div class="val" id="hitOut">89.4%</div>
+          <div class="delta" id="hitDelta">对比动态头部基线 14.5% (+74.9 pts)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">每请求实际需重算 Prefill 词数</div>
+          <div class="val" id="uncachedOut" style="color:var(--cyan);">2,605 Tokens</div>
+          <div class="delta" id="uncachedDelta">对比基线 21,012 词 (算力削减 -87.6%)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">首字响应尾延迟 (P99 TTFT)</div>
+          <div class="val" id="ttftOut">210 ms</div>
+          <div class="delta" id="ttftDelta">对比基线 2,150ms (提速 10.24×)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">全集群未缓存输入流量 (tok/s)</div>
+          <div class="val" id="tpsInOut">1.30M tok/s</div>
+          <div class="delta">对比基线 10.51M tok/s (减轻 8.07×)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">承载 500 QPS 所需 GPU 规模</div>
+          <div class="val" id="gpuOut">24× H200</div>
+          <div class="delta" id="gpuDelta">对比粗放基线 96× H200 (削减 -75.0%)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">3 年集群 TCO 与净节省</div>
+          <div class="val" id="tcoOut">$1.73M (-$5.18M)</div>
+          <div class="delta">vs $6.91M Baseline · 0 代码损精度</div>
+        </div>
+      </div>
+
+      <!-- Inline SVG: Broken Prompt Hash Chain vs Canonical Static-First + CacheBlend -->
+      <div class="svg-box">
+        <svg viewBox="0 0 640 215" width="100%" height="215" font-family="'Segoe UI','PingFang SC',sans-serif">
+          <text x="12" y="20" fill="#38BDF8" font-size="13" font-weight="700">图 1：为什么第 1 行放时间戳会毁掉整条 Prompt 的 KV Cache？块级链式哈希对比图</text>
+
+          <!-- Broken Layout -->
+          <text x="12" y="46" fill="#FDA4AF" font-size="11.5" font-weight="700">⛔ 错误排布 (Stage 0)：动态时间戳在 Token 0 → 后方所有 Block_Hash 链式雪崩失效!</text>
+          <rect x="12" y="54" width="120" height="28" fill="#F43F5E" rx="4"/><text x="18" y="72" fill="#FFF" font-size="10.5" font-weight="700">⚡ 动态时间 (MISS)</text>
+          <rect x="138" y="54" width="145" height="28" fill="#881337" stroke="#F43F5E" rx="4"/><text x="144" y="72" fill="#FECDD3" font-size="10.5">System+Tools (被连累MISS!)</text>
+          <rect x="289" y="54" width="195" height="28" fill="#881337" stroke="#F43F5E" rx="4"/><text x="295" y="72" fill="#FECDD3" font-size="10.5">16K RAG 文档块 (被连累MISS!)</text>
+          <rect x="490" y="54" width="134" height="28" fill="#881337" stroke="#F43F5E" rx="4"/><text x="496" y="72" fill="#FECDD3" font-size="10.5">User 问题 (MISS)</text>
+
+          <!-- Canonical Layout -->
+          <text x="12" y="112" fill="#6EE7B7" font-size="11.5" font-weight="700">✅ 黄金排布 (Stage 3)：静态前缀置顶 + 排序 RAG (CacheBlend 仅算 15%) + 动态时间戳放队尾</text>
+          <rect x="12" y="120" width="175" height="28" fill="#065F46" stroke="#10B981" rx="4"/><text x="18" y="138" fill="#6EE7B7" font-size="10.5" font-weight="700">✅ 固定 System+Tools (100% HIT)</text>
+          <rect x="193" y="120" width="245" height="28" fill="#064E3B" stroke="#38BDF8" rx="4"/><text x="199" y="138" fill="#38BDF8" font-size="10.5" font-weight="700">⚡ CacheBlend RAG 块 (85% KV 复用)</text>
+          <rect x="444" y="120" width="180" height="28" fill="#92400E" stroke="#F59E0B" rx="4"/><text x="450" y="138" fill="#FDE68A" font-size="10.5">尾部: 时间戳+本轮问题 (仅算此处)</text>
+
+          <text x="12" y="176" fill="#94A3B8" font-size="11.5">• 链式哈希公式：Block_Hash[i] = SHA256( Block_Hash[i-1] || Token_IDs[i] ) —— 前缀必须 100% 字节级恒定！</text>
+          <text x="12" y="196" fill="#6EE7B7" font-size="11.5">• 配合云端 PTU / API 缓存计费规则（命中部分享 80%–90% 折扣），直接省下 75% 算力与配额账单。</text>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>📐 企业级 Prompt 与 KV 缓存工程上线核对表</h2>
+    <table>
+      <thead>
+        <tr><th>优化层级</th><th>具体工程动作</th><th>有效 KV 命中率</th><th>单请求重算词数 (24K)</th><th>集群规模与 3年 TCO</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>⛔ Stage 0：原始混乱模板</td><td>开头塞时间戳/用户名 + 无序拼 RAG</td><td>14.5%</td><td>21,012 Tokens</td><td>96× H200 ($6.91M)</td></tr>
+        <tr><td>⚠️ Stage 1：Prompt 静态置顶</td><td>时间戳移至队尾 + 工具名按字典序固定</td><td>42.0%</td><td>14,254 Tokens</td><td>64× H200 ($4.61M)</td></tr>
+        <tr><td>📘 Stage 2：KV 感知粘性路由</td><td>Envoy GIE 按租户/前缀哈希路由至温热副本</td><td>68.5%</td><td>7,741 Tokens</td><td>40× H200 ($2.88M)</td></tr>
+        <tr><td><strong>✅ Stage 3：CacheBlend 非前缀拼接</strong></td><td><strong>Host DDR5 预存热门文档 KV + 15% 选择性重算</strong></td><td><strong>89.4%</strong></td><td><strong>2,605 Tokens (-87.6%)</strong></td><td><strong>24× H200 ($1.73M, 省 -$5.18M)</strong></td></tr>
+      </tbody>
+    </table>
+    <div class="nav">
+      <a href="../components/enterprise-prefix-caching-radix-cacheblend-prompt-engineering-kv-eviction-sizer-faq.md">📘 中文深度 FAQ 指南</a>
+      <a href="../components/enterprise-prefix-caching-radix-cacheblend-prompt-engineering-kv-eviction-sizer-faq.en.md">📗 English FAQ Guide</a>
+      <a href="../reports/enterprise-prefix-caching-radix-cacheblend-prompt-engineering-kv-eviction-sizer.html">🧮 独立 HTML Sizer</a>
+      <a href="../reports/enterprise-prefix-caching-radix-cacheblend-prompt-engineering-kv-eviction-sizer-cards.html">📊 7-Card 测评简报</a>
+      <a href="index.html">🏠 返回 H5 精学馆首页</a>
+    </div>
+  </div>
+</div>
+
+<script>
+  function update() {
+    const qps = parseFloat(document.getElementById('qps').value);
+    const sin = parseInt(document.getElementById('sin').value, 10);
+    const stage = document.getElementById('stage').value;
+
+    document.getElementById('qpsVal').textContent = qps + ' QPS';
+    document.getElementById('sinVal').textContent = sin.toLocaleString() + ' Tokens (' + Math.round(sin / 1024) + 'K)';
+
+    const hitMap = { s3: 0.894, s2: 0.685, s1: 0.420, s0: 0.145 };
+    const hit = hitMap[stage];
+    const uncached = Math.round(sin * (1 - hit));
+    const baseUncached = Math.round(sin * (1 - 0.145));
+
+    const scale = (qps / 500.0) * (sin / 24576.0);
+    const baseGpus = Math.round(96 * scale);
+    const curGpus = Math.max(8, Math.round(96 * scale * ((1 - hit) / (1 - 0.145) * 0.78 + 0.12)));
+    const ttft = Math.round(2150 * (sin / 24576.0) * ((1 - hit) / (1 - 0.145) * 0.88 + 0.02));
+
+    const curTco = curGpus * 0.072;
+    const saved = Math.max(0, baseGpus * 0.072 - curTco);
+
+    document.getElementById('hitOut').textContent = (hit * 100).toFixed(1) + '%';
+    document.getElementById('uncachedOut').textContent = uncached.toLocaleString() + ' Tokens';
+    document.getElementById('uncachedDelta').textContent = '对比 Stage 0 基线 ' + baseUncached.toLocaleString() + ' 词';
+    document.getElementById('ttftOut').textContent = ttft + ' ms';
+    document.getElementById('tpsInOut').textContent = ((qps * uncached) / 1e6).toFixed(2) + 'M tok/s';
+    document.getElementById('gpuOut').textContent = curGpus + '× H200';
+    document.getElementById('gpuDelta').textContent = '对比 Stage 0 基线 ' + baseGpus + '× H200';
+    document.getElementById('tcoOut').textContent = '$' + curTco.toFixed(2) + 'M (-$' + saved.toFixed(2) + 'M)';
+  }
+
+  ['qps','sin','stage'].forEach(id => document.getElementById(id).addEventListener('input', update));
+  update();
+</script>
+</body>
+</html>
