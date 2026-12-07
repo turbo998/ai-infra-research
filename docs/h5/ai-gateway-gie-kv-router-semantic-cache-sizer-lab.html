@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+  <title>#853 企业级 AI Gateway (APIM / Envoy GIE / LiteLLM / Kong / Higress) 与 KV 感知路由交互精读实验室</title>
+  <style>
+    :root { --bg:#07111F; --panel:#0F1D33; --border:#1E3A5F; --cyan:#38BDF8; --green:#10B981; --amber:#F59E0B; --rose:#F43F5E; --text:#F8FAFC; --muted:#94A3B8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { background:var(--bg); color:var(--text); font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; padding:24px; line-height:1.6; }
+    .container { max-width:1260px; margin:0 auto; }
+    .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--cyan); border-radius:14px; padding:24px; margin-bottom:20px; }
+    .badge { display:inline-block; background:rgba(56,189,248,0.15); color:var(--cyan); border:1px solid var(--cyan); border-radius:999px; padding:4px 12px; font-size:12px; font-weight:700; margin-bottom:8px; }
+    h1 { font-size:23px; margin-bottom:8px; }
+    .sub { color:var(--muted); font-size:14px; }
+    .grid { display:grid; grid-template-columns:1.05fr 1.35fr; gap:20px; margin-bottom:20px; }
+    @media(max-width:960px){ .grid { grid-template-columns:1fr; } }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:20px; }
+    .card h2 { font-size:17px; color:var(--cyan); margin-bottom:14px; }
+    .control { margin-bottom:13px; }
+    .control label { display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px; }
+    .control input[type=range], .control select { width:100%; accent-color:var(--cyan); background:#091322; color:var(--text); border:1px solid var(--border); padding:6px; border-radius:6px; }
+    .kpi-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:16px; }
+    @media(max-width:680px){ .kpi-grid { grid-template-columns:1fr; } }
+    .kpi { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; }
+    .kpi .label { font-size:11.5px; color:var(--muted); }
+    .kpi .val { font-size:20px; font-weight:700; color:var(--green); margin-top:4px; }
+    .kpi .delta { font-size:11.5px; color:var(--cyan); margin-top:2px; }
+    .svg-box { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; margin-top:10px; overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+    th, td { border-bottom:1px solid var(--border); padding:9px 8px; text-align:left; }
+    th { color:var(--cyan); }
+    .nav { margin-top:16px; display:flex; gap:14px; flex-wrap:wrap; font-size:13px; }
+    .nav a { color:var(--cyan); text-decoration:none; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <span class="badge">#853 INTERACTIVE H5 LAB (#468) · AI GATEWAY (APIM / ENVOY GIE / LITELLM / KONG / HIGRESS) &amp; KV ROUTER SIZER</span>
+    <h1>企业级统一 AI 网关（五大方案横评）、K8s `GIE` KV 感知路由与双门禁零串味语义缓存精算沙盘</h1>
+    <p class="sub">面向 Cloud &amp; AI Solution Architect：拖动入口 QPS 与双门禁语义缓存卸载率，实时观测 28% 语义缓存拦截 + 88.2% GIE 前缀粘性路由如何将后端集群从 64× H200 缩减至 28× H200 (省 -$2.55M)。</p>
+  </div>
+
+  <div class="grid">
+    <div class="card" style="margin-bottom:0;">
+      <h2>🎛️ 网关入口总流量、语义缓存卸载率与路由架构选型</h2>
+      <div class="control">
+        <label><span>网关入口峰值请求率 Ingress QPS</span><strong id="qpsVal">1,500 QPS</strong></label>
+        <input type="range" id="qps" min="300" max="3000" step="150" value="1500" />
+      </div>
+      <div class="control">
+        <label><span>双门禁实体校验语义缓存命中率 (%)</span><strong id="semVal">28% (11ms 直接返回, 0% 串味)</strong></label>
+        <input type="range" id="semHit" min="0" max="45" step="2" value="28" />
+      </div>
+      <div class="control">
+        <label><span>AI Gateway 控制面与数据面架构选型</span></label>
+        <select id="gw">
+          <option value="target" selected>✅ 外层 Azure APIM + 内层 Envoy AI Gateway (K8s GIE EPP KV路由) + 双门禁缓存</option>
+          <option value="gie_only">📘 Envoy AI Gateway (K8s GIE KV 路由，未开前置语义缓存)</option>
+          <option value="naive_sem">⚠️ 朴素纯向量语义缓存 + 轮询网关 (3.8% 日期/数字张冠李戴串味事故!)</option>
+          <option value="rr_python">⛔ 传统无状态轮询 + 单进程 Python 代理 (+18.5ms 流式抖动，Prefix 仅 54%)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:0;">
+      <h2>📊 实时网关流式抖动、后端穿透 QPS、Prefix 命中率与 TCO</h2>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="label">网关数据面 SSE 流式抖动</div>
+          <div class="val" id="jitOut">+0.8 ms</div>
+          <div class="delta">C++ Envoy 零拷贝转发 (对比 Python +18.5ms)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">穿透至后端 H200 的净流量</div>
+          <div class="val" id="netQpsOut" style="color:var(--cyan);">1,080 QPS (-28%)</div>
+          <div class="delta" id="poisonOut">语义缓存串味率: 0.0% (双门禁实体核验)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">后端引擎 Prefix Cache 命中率</div>
+          <div class="val" id="prefOut">88.2%</div>
+          <div class="delta">GIE EPP 前缀树亲和路由 (对比轮询 54.0%)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">语义缓存与重排专用卡</div>
+          <div class="val" id="l40sOut">2× L40S</div>
+          <div class="delta">承载 BGE-M3 向量化与正则 NER 校验</div>
+        </div>
+        <div class="kpi">
+          <div class="label">后端大模型推理所需 H200</div>
+          <div class="val" id="h200Out">28× H200</div>
+          <div class="delta" id="h200Delta">对比无状态轮询基线 64× H200 (-56.2%)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">3 年全口径 TCO 与净节省</div>
+          <div class="val" id="tcoOut">$2.06M (-$2.55M)</div>
+          <div class="delta">vs $4.61M Baseline (-55.3%)</div>
+        </div>
+      </div>
+
+      <!-- Inline SVG: 3-Stage AI Gateway Traffic Funnel -->
+      <div class="svg-box">
+        <svg viewBox="0 0 640 205" width="100%" height="205" font-family="'Segoe UI','PingFang SC',sans-serif">
+          <text x="12" y="20" fill="#38BDF8" font-size="13" font-weight="700">图 1：三级 AI 网关流量消减漏斗——如何把 1,500 QPS 原生重算压降 56%？</text>
+          <rect x="12" y="30" width="612" height="162" rx="8" fill="#0B1628" stroke="#1E3A5F" />
+
+          <rect x="24" y="56" width="160" height="90" rx="8" fill="#0F172A" stroke="#38BDF8" stroke-width="1.5"/>
+          <text x="36" y="78" fill="#38BDF8" font-size="11.5" font-weight="700">① 北向 Azure APIM</text>
+          <text x="36" y="98" fill="#E2E8F0" font-size="10.5">• Entra ID OBO 鉴权</text>
+          <text x="36" y="116" fill="#E2E8F0" font-size="10.5">• 加权 Token 令牌桶</text>
+          <text x="36" y="134" fill="#6EE7B7" font-size="10.5">• P80/P20 溢出保护</text>
+
+          <rect x="220" y="56" width="175" height="90" rx="8" fill="#0F172A" stroke="#F59E0B" stroke-width="1.5"/>
+          <text x="232" y="78" fill="#FBBF24" font-size="11.5" font-weight="700">② 双门禁语义缓存 (2×L40S)</text>
+          <text x="232" y="98" fill="#E2E8F0" font-size="10.5">• Gate 1: Cosine ≥ 0.95</text>
+          <text x="232" y="116" fill="#E2E8F0" font-size="10.5">• Gate 2: 日期/单号 100% 匹配</text>
+          <text x="232" y="134" fill="#6EE7B7" font-size="10.5" font-weight="700">• 11ms 拦截 28% (420 QPS)!</text>
+
+          <rect x="430" y="56" width="180" height="90" rx="8" fill="#064E3B" stroke="#10B981" stroke-width="1.5"/>
+          <text x="442" y="78" fill="#6EE7B7" font-size="11.5" font-weight="700">③ Envoy GIE EPP 路由</text>
+          <text x="442" y="98" fill="#F8FAFC" font-size="10.5">• 读取实时 KV 队列与前缀树</text>
+          <text x="442" y="116" fill="#F8FAFC" font-size="10.5">• Prefix 命中 54% → 88.2%</text>
+          <text x="442" y="134" fill="#38BDF8" font-size="10.5" font-weight="700">• 后端仅需 28× H200!</text>
+
+          <line x1="184" y1="101" x2="220" y2="101" stroke="#38BDF8" stroke-width="2.5"/>
+          <line x1="395" y1="101" x2="430" y2="101" stroke="#10B981" stroke-width="2.5"/>
+          <text x="24" y="174" fill="#94A3B8" font-size="11">• GIE 路由打分公式：Replica_Score(i) = 0.7 × Prefix_Tree_Match(i) - 0.3 × Normalized_KV_Load(i)</text>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>📐 五大主流企业级 AI Gateway 选型对照表</h2>
+    <table>
+      <thead>
+        <tr><th>AI 网关方案</th><th>数据面流式抖动</th><th>KV 感知前缀路由</th><th>核心优势与最佳定位</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>Azure APIM GenAI Gateway</strong></td><td>+1.8 ms</td><td>会话/Header 粘性</td><td><strong>Entra ID OBO、PTU→PAYGO 溢出与企业级混合云总入口首选</strong></td></tr>
+        <tr><td><strong>Envoy AI Gateway (K8s GIE)</strong></td><td><strong>+0.8 ms (C++)</strong></td><td><strong>原生 GIE EPP 实时感知</strong></td><td><strong>K8s 集群内东西向 PD 分离与 KV 感知路由 (88.2% 命中) 首选</strong></td></tr>
+        <tr><td><strong>Higress AI Gateway</strong></td><td>+1.2 ms (Wasm)</td><td>一致性哈希前缀亲和</td><td><strong>Wasm 插件热更新与 MCP Server 工具协议统一治理优选</strong></td></tr>
+        <tr><td><strong>Kong AI Gateway</strong></td><td>+1.5 ms</td><td>插件级亲和</td><td><strong>已部署 Kong Enterprise 管理传统微服务的跨国企业</strong></td></tr>
+        <tr><td><strong>LiteLLM Proxy</strong></td><td>+18.5 ms (Python)</td><td>基础 Redis 路由</td><td><strong>100+ 模型格式快速适配与 &lt;300 QPS 内部研发网关</strong></td></tr>
+      </tbody>
+    </table>
+    <div class="nav">
+      <a href="../components/enterprise-ai-gateway-gie-kv-aware-router-semantic-cache-token-ratelimit-sizer-faq.md">📘 中文深度 FAQ 指南</a>
+      <a href="../components/enterprise-ai-gateway-gie-kv-aware-router-semantic-cache-token-ratelimit-sizer-faq.en.md">📗 English FAQ Guide</a>
+      <a href="../reports/enterprise-ai-gateway-gie-kv-aware-router-semantic-cache-token-ratelimit-sizer.html">🧮 独立 HTML Sizer</a>
+      <a href="../reports/enterprise-ai-gateway-gie-kv-aware-router-semantic-cache-token-ratelimit-sizer-cards.html">📊 7-Card 测评简报</a>
+      <a href="index.html">🏠 返回 H5 精学馆首页</a>
+    </div>
+  </div>
+</div>
+
+<script>
+  function update() {
+    const qps = parseFloat(document.getElementById('qps').value);
+    const sem = parseFloat(document.getElementById('semHit').value) / 100.0;
+    const gw = document.getElementById('gw').value;
+
+    document.getElementById('qpsVal').textContent = qps.toLocaleString() + ' QPS';
+    document.getElementById('semVal').textContent = Math.round(sem * 100) + '% (11ms 返回)';
+
+    const scale = qps / 1500.0;
+    const baseH200 = Math.round(64 * scale);
+    const baseTco = baseH200 * 0.072;
+
+    let jit = '+0.8 ms';
+    let effSem = sem;
+    let pref = 88.2;
+    let poison = '语义缓存串味率: 0.0% (双门禁实体核验)';
+    let l40s = 2;
+
+    if (gw === 'gie_only') {
+      effSem = 0.0;
+      l40s = 0;
+    } else if (gw === 'naive_sem') {
+      jit = '+4.2 ms';
+      pref = 54.0;
+      poison = '⛔ 警告: 发生 3.8% 日期/单号张冠李戴串味!';
+    } else if (gw === 'rr_python') {
+      jit = '+18.5 ms (GIL 阻塞)';
+      effSem = 0.0;
+      pref = 54.0;
+      l40s = 0;
+    }
+
+    const netQps = Math.round(qps * (1 - effSem));
+    const prefFactor = pref > 80 ? 0.61 : 1.0;
+    const curH200 = Math.max(4, Math.round(baseH200 * (1 - effSem) * prefFactor));
+    const curTco = curH200 * 0.072 + l40s * 0.024;
+    const saved = Math.max(0, baseTco - curTco);
+
+    document.getElementById('jitOut').textContent = jit;
+    document.getElementById('netQpsOut').textContent = netQps.toLocaleString() + ' QPS (-' + Math.round(effSem * 100) + '%)';
+    document.getElementById('poisonOut').textContent = poison;
+    document.getElementById('prefOut').textContent = pref.toFixed(1) + '%';
+    document.getElementById('l40sOut').textContent = l40s + '× L40S';
+    document.getElementById('h200Out').textContent = curH200 + '× H200';
+    document.getElementById('h200Delta').textContent = '对比轮询基线 ' + baseH200 + '× H200';
+    document.getElementById('tcoOut').textContent = '$' + curTco.toFixed(2) + 'M (-$' + saved.toFixed(2) + 'M)';
+  }
+
+  ['qps','semHit','gw'].forEach(id => document.getElementById(id).addEventListener('input', update));
+  update();
+</script>
+</body>
+</html>
