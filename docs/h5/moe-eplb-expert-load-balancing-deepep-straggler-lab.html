@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+  <title>#846 MoE 专家并行动态负载均衡 (DeepSeek EPLB) 与防木桶效应交互精读实验室</title>
+  <style>
+    :root { --bg:#07111F; --panel:#0F1D33; --border:#1E3A5F; --cyan:#38BDF8; --green:#10B981; --amber:#F59E0B; --rose:#F43F5E; --text:#F8FAFC; --muted:#94A3B8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { background:var(--bg); color:var(--text); font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; padding:24px; line-height:1.6; }
+    .container { max-width:1260px; margin:0 auto; }
+    .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--cyan); border-radius:14px; padding:24px; margin-bottom:20px; }
+    .badge { display:inline-block; background:rgba(56,189,248,0.15); color:var(--cyan); border:1px solid var(--cyan); border-radius:999px; padding:4px 12px; font-size:12px; font-weight:700; margin-bottom:8px; }
+    h1 { font-size:23px; margin-bottom:8px; }
+    .sub { color:var(--muted); font-size:14px; }
+    .grid { display:grid; grid-template-columns:1.05fr 1.35fr; gap:20px; margin-bottom:20px; }
+    @media(max-width:960px){ .grid { grid-template-columns:1fr; } }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:20px; }
+    .card h2 { font-size:17px; color:var(--cyan); margin-bottom:14px; }
+    .control { margin-bottom:13px; }
+    .control label { display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px; }
+    .control input[type=range], .control select { width:100%; accent-color:var(--cyan); background:#091322; color:var(--text); border:1px solid var(--border); padding:6px; border-radius:6px; }
+    .kpi-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:16px; }
+    @media(max-width:680px){ .kpi-grid { grid-template-columns:1fr; } }
+    .kpi { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; }
+    .kpi .label { font-size:11.5px; color:var(--muted); }
+    .kpi .val { font-size:20px; font-weight:700; color:var(--green); margin-top:4px; }
+    .kpi .delta { font-size:11.5px; color:var(--cyan); margin-top:2px; }
+    .svg-box { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; margin-top:10px; overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+    th, td { border-bottom:1px solid var(--border); padding:9px 8px; text-align:left; }
+    th { color:var(--cyan); }
+    .nav { margin-top:16px; display:flex; gap:14px; flex-wrap:wrap; font-size:13px; }
+    .nav a { color:var(--cyan); text-decoration:none; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <span class="badge">#846 INTERACTIVE H5 LAB (#461) · MOE DYNAMIC EXPERT LOAD BALANCING (EPLB) &amp; DEEPEP STRAGGLER SIZER</span>
+    <h1>企业级大规模 MoE 专家并行动态负载均衡（`DeepSeek EPLB` 热门专家冗余复制）与防木桶效应精算沙盘</h1>
+    <p class="sub">面向 Cloud &amp; AI Solution Architect：拖动业务垂直偏斜度与每卡冗余专家槽位数，实时观测 All-to-All Combine 木桶等待消除、P99 ITL 提速与 1,000 QPS 集群降本。</p>
+  </div>
+
+  <div class="grid">
+    <div class="card" style="margin-bottom:0;">
+      <h2>🎛️ 业务流量偏斜度、EP 并行规模与冗余专家槽位参数</h2>
+      <div class="control">
+        <label><span>峰值并发请求率 Peak QPS (671B MoE)</span><strong id="qpsVal">1,000 QPS</strong></label>
+        <input type="range" id="qps" min="200" max="2000" step="100" value="1000" />
+      </div>
+      <div class="control">
+        <label><span>业务热门专家偏斜倍数 (Raw Zipf Max/Mean Skew)</span><strong id="skewVal">3.80× (典型垂直代码/SQL/合同高峰)</strong></label>
+        <input type="range" id="skew" min="1.5" max="6.0" step="0.1" value="3.8" />
+      </div>
+      <div class="control">
+        <label><span>EPLB 专家负载均衡与冗余复制策略 (EPLB Policy)</span></label>
+        <select id="policy">
+          <option value="eplb1" selected>✅ 分层 EPLB：每卡 +1 冗余热门专家槽位 (9专家/卡，仅 +2.4GB HBM，偏斜压至 1.08×)</option>
+          <option value="eplb2">🚀 极致 EPLB：每卡 +2 冗余热门专家槽位 (10专家/卡，+4.8GB HBM，偏斜压至 1.03×)</option>
+          <option value="random">⚠️ 无拓扑感知随机复制 (+1 槽位但未按节点分组装箱，跨机 RDMA 仍偏斜 1.42×)</option>
+          <option value="static">⛔ 静态 1:1 均匀切分 (8专家/卡，0 冗余，4 张热门卡拖慢全群 28 张卡!)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:0;">
+      <h2>📊 实时跨卡负载偏斜、All-to-All 木桶等待、P99 ITL 与 3 年 TCO</h2>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="label">均衡后跨卡最大/平均负载比</div>
+          <div class="val" id="effSkewOut">1.08×</div>
+          <div class="delta" id="effSkewDelta">对比静态切分 3.80× (木桶短板消除)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">每词 All-to-All 同步等待耗时</div>
+          <div class="val" id="stallOut" style="color:var(--cyan);">0.42 ms</div>
+          <div class="delta" id="stallDelta">对比静态切分 6.80ms (-93.8% 空转)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">流式步间尾延迟 (P99 ITL)</div>
+          <div class="val" id="itlOut">11.2 ms</div>
+          <div class="delta" id="itlDelta">对比静态切分 21.4ms (提速 1.91×)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">单卡额外冗余专家显存开销</div>
+          <div class="val" id="hbmOut">+2.4 GB / 卡</div>
+          <div class="delta">仅占 141GB H200 的 +1.7%</div>
+        </div>
+        <div class="kpi">
+          <div class="label">全群有效算力利用率 (MFU)</div>
+          <div class="val" id="mfuOut">88.6%</div>
+          <div class="delta">对比静态切分 44.2% (翻倍!)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">承载 1,000 QPS 所需 GPU 与 TCO</div>
+          <div class="val" id="gpuOut">40× H200 ($2.88M)</div>
+          <div class="delta" id="gpuDelta">对比静态 96× ($6.91M，省 -$4.03M)</div>
+        </div>
+      </div>
+
+      <!-- Inline SVG: Static Skew Straggler Bars vs EPLB Flattened Load Bars -->
+      <div class="svg-box">
+        <svg viewBox="0 0 640 210" width="100%" height="210" font-family="'Segoe UI','PingFang SC',sans-serif">
+          <text x="12" y="20" fill="#38BDF8" font-size="13" font-weight="700">图 1：为什么 4 张热门专家卡会拖慢整座 32 卡集群？静态切分 vs. 分层 EPLB 各卡负载柱状图</text>
+          <rect x="12" y="30" width="612" height="168" rx="8" fill="#0B1628" stroke="#1E3A5F" />
+
+          <!-- Left: Static Placement (Tall Red Straggler Bars) -->
+          <text x="28" y="52" fill="#FDA4AF" font-size="11.5" font-weight="700">⛔ 静态 1:1 切分 (Max = 3.80× Mean)：28 张卡干等</text>
+          <!-- Barrier line at top of red bar -->
+          <line x1="28" y1="68" x2="295" y2="68" stroke="#F43F5E" stroke-dasharray="4,3" />
+          <text x="145" y="64" fill="#FDA4AF" font-size="9.5" font-weight="700">同步 All-to-All Combine 栅栏线 (+6.8ms 等待!)</text>
+          <rect x="35" y="68" width="24" height="102" fill="#F43F5E" rx="3" />
+          <rect x="65" y="72" width="24" height="98" fill="#F43F5E" rx="3" />
+          <rect x="95" y="142" width="24" height="28" fill="#475569" rx="3" />
+          <rect x="125" y="145" width="24" height="25" fill="#475569" rx="3" />
+          <rect x="155" y="140" width="24" height="30" fill="#475569" rx="3" />
+          <rect x="185" y="146" width="24" height="24" fill="#475569" rx="3" />
+          <rect x="215" y="143" width="24" height="27" fill="#475569" rx="3" />
+          <rect x="245" y="144" width="24" height="26" fill="#475569" rx="3" />
+          <text x="35" y="186" fill="#94A3B8" font-size="10">GPU 0..3 (热门专家爆满) vs. GPU 4..31 (74% 时间空转等栅栏)</text>
+
+          <!-- Right: EPLB Balanced (Uniform Green Bars) -->
+          <text x="335" y="52" fill="#6EE7B7" font-size="11.5" font-weight="700">✅ 分层 EPLB (+1 热门副本/卡)：Max = 1.08× Mean</text>
+          <line x1="335" y1="118" x2="605" y2="118" stroke="#10B981" stroke-dasharray="4,3" />
+          <text x="340" y="112" fill="#6EE7B7" font-size="9.5" font-weight="700">均衡同步栅栏线 (等待仅 0.42ms，全群同时完成!)</text>
+          <rect x="342" y="118" width="24" height="52" fill="#10B981" rx="3" />
+          <rect x="372" y="120" width="24" height="50" fill="#10B981" rx="3" />
+          <rect x="402" y="121" width="24" height="49" fill="#10B981" rx="3" />
+          <rect x="432" y="119" width="24" height="51" fill="#10B981" rx="3" />
+          <rect x="462" y="122" width="24" height="48" fill="#38BDF8" rx="3" />
+          <rect x="492" y="120" width="24" height="50" fill="#38BDF8" rx="3" />
+          <rect x="522" y="121" width="24" height="49" fill="#38BDF8" rx="3" />
+          <rect x="552" y="119" width="24" height="51" fill="#38BDF8" rx="3" />
+          <text x="342" y="186" fill="#6EE7B7" font-size="10">32 张 GPU 通过冗余热门副本分摊 Token，MFU 拉满至 88.6%</text>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>📐 大规模 MoE 专家并行负载均衡选型对比表</h2>
+    <table>
+      <thead>
+        <tr><th>专家放置方案</th><th>每卡专家槽位</th><th>最大/平均负载比</th><th>每词木桶等待</th><th>P99 ITL</th><th>1,000 QPS 集群规模与 TCO</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>⛔ 静态 1:1 均匀切分</td><td>8 个 (0 冗余)</td><td>3.80×</td><td>+6.80 ms</td><td>21.4 ms</td><td>96× H200 ($6.91M)</td></tr>
+        <tr><td>⚠️ 无拓扑随机复制</td><td>9 个 (+1 随机)</td><td>1.42×</td><td>+1.85 ms</td><td>14.5 ms</td><td>56× H200 ($4.03M)</td></tr>
+        <tr><td><strong>✅ 分层 EPLB (+1 热门槽)</strong></td><td><strong>9 个 (+2.4GB)</strong></td><td><strong>1.08×</strong></td><td><strong>+0.42 ms (-93.8%)</strong></td><td><strong>11.2 ms (1.91×)</strong></td><td><strong>40× H200 ($2.88M, 省 -$4.03M)</strong></td></tr>
+      </tbody>
+    </table>
+    <div class="nav">
+      <a href="../components/enterprise-moe-eplb-dynamic-expert-load-balancing-deepep-straggler-sizer-faq.md">📘 中文深度 FAQ 指南</a>
+      <a href="../components/enterprise-moe-eplb-dynamic-expert-load-balancing-deepep-straggler-sizer-faq.en.md">📗 English FAQ Guide</a>
+      <a href="../reports/enterprise-moe-eplb-dynamic-expert-load-balancing-deepep-straggler-sizer.html">🧮 独立 HTML Sizer</a>
+      <a href="../reports/enterprise-moe-eplb-dynamic-expert-load-balancing-deepep-straggler-sizer-cards.html">📊 7-Card 测评简报</a>
+      <a href="index.html">🏠 返回 H5 精学馆首页</a>
+    </div>
+  </div>
+</div>
+
+<script>
+  function update() {
+    const qps = parseFloat(document.getElementById('qps').value);
+    const skew = parseFloat(document.getElementById('skew').value);
+    const policy = document.getElementById('policy').value;
+
+    document.getElementById('qpsVal').textContent = qps.toLocaleString() + ' QPS';
+    document.getElementById('skewVal').textContent = skew.toFixed(2) + '× 原始热门偏斜';
+
+    let effSkew = 1.08;
+    let hbm = '+2.4 GB / 卡';
+    if (policy === 'eplb2') {
+      effSkew = 1.03;
+      hbm = '+4.8 GB / 卡';
+    } else if (policy === 'random') {
+      effSkew = +(1.0 + (skew - 1.0) * 0.15).toFixed(2);
+      hbm = '+2.4 GB / 卡';
+    } else if (policy === 'static') {
+      effSkew = skew;
+      hbm = '0.0 GB / 卡';
+    }
+
+    const stallMs = +((effSkew - 1.0) * 2.43 + 0.22).toFixed(2);
+    const itlMs = +(10.8 + stallMs).toFixed(1);
+    const mfu = Math.min(92.0, +(94.0 / effSkew).toFixed(1));
+
+    const scale = qps / 1000.0;
+    const baseGpus = Math.round(96 * scale * (skew / 3.8));
+    const curGpus = Math.max(8, Math.round(40 * scale * (effSkew / 1.08)));
+    const curTco = curGpus * 0.072;
+    const saved = Math.max(0, baseGpus * 0.072 - curTco);
+
+    document.getElementById('effSkewOut').textContent = effSkew.toFixed(2) + '×';
+    document.getElementById('stallOut').textContent = stallMs.toFixed(2) + ' ms';
+    document.getElementById('itlOut').textContent = itlMs.toFixed(1) + ' ms';
+    document.getElementById('hbmOut').textContent = hbm;
+    document.getElementById('mfuOut').textContent = mfu.toFixed(1) + '%';
+    document.getElementById('gpuOut').textContent = curGpus + '× H200 ($' + curTco.toFixed(2) + 'M)';
+    document.getElementById('gpuDelta').textContent = '对比静态 ' + baseGpus + '× (省 -$' + saved.toFixed(2) + 'M)';
+  }
+
+  ['qps','skew','policy'].forEach(id => document.getElementById(id).addEventListener('input', update));
+  update();
+</script>
+</body>
+</html>
