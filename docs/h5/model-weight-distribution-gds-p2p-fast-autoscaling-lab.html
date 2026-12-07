@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#878 / #493 H5 Lab · 企业级百GB大模型秒级弹性扩缩容（GDS + P2P + DRAM 休眠唤醒）精算台</title>
+<style>
+  :root { --bg:#07111F; --card:#0F172A; --border:#1E293B; --text:#F8FAFC; --muted:#94A3B8; --blue:#38BDF8; --green:#10B981; --amber:#F59E0B; --red:#F43F5E; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; background:var(--bg); color:var(--text); padding:24px; line-height:1.6; }
+  .container { max-width:1200px; margin:0 auto; }
+  .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--blue); border-radius:14px; padding:24px; margin-bottom:20px; }
+  h1 { font-size:24px; margin-bottom:8px; }
+  .subtitle { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:18px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; }
+  .card h2 { font-size:17px; color:var(--blue); margin-bottom:14px; }
+  .kpi-row { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
+  .kpi { background:#111C33; border:1px solid var(--border); border-radius:10px; padding:14px; text-align:center; }
+  .kpi .val { font-size:24px; font-weight:700; color:var(--green); }
+  .kpi .lbl { font-size:12px; color:var(--muted); margin-top:4px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input[type=range], select { width:100%; padding:6px; background:#1E293B; color:var(--text); border:1px solid #334155; border-radius:6px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid var(--border); padding:8px 6px; text-align:left; }
+  th { color:var(--blue); }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>#878 / #493 H5 交互精学页：企业级大模型秒级弹性扩容（14分钟 OCI 冷拉 vs. 6.8秒 GDS/P2P + 2.4秒 DRAM 唤醒）精算台</h1>
+    <div class="subtitle">代码与权重解耦 + Dragonfly P2P + SafeTensors GDS 直通 HBM (6.8s) + vLLM 主机 DRAM 休眠唤醒 (2.4s) · 空转缓冲卡 48→16×H200 (省 $2.31M)</div>
+  </div>
+
+  <div class="kpi-row">
+    <div class="kpi"><div class="val" id="kpiCold">6.8 s</div><div class="lbl">NVMe GDS 冷启动耗时 (vs 840s)</div></div>
+    <div class="kpi"><div class="val" id="kpiWake">2.4 s</div><div class="lbl">主机 DDR5 休眠秒醒耗时</div></div>
+    <div class="kpi"><div class="val" id="kpiGpus">16× H200</div><div class="lbl">常备空转热缓冲卡数 (vs 48× H200)</div></div>
+    <div class="kpi"><div class="val" id="kpiSaved">-$2.31M (-66.7%)</div><div class="lbl">3 年累计节省缓冲池 TCO</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🎛️ 模型权重体积与突发扩容副本数滑块</h2>
+      <label>单副本模型权重大小（GB）: <strong id="vGb">140</strong> GB</label>
+      <input type="range" id="sGb" min="70" max="670" step="30" value="140" oninput="recalc()">
+
+      <label>洪峰并发扩容副本数（Replicas）: <strong id="vRep">16</strong> 个</label>
+      <input type="range" id="sRep" min="4" max="32" step="4" value="16" oninput="recalc()">
+    </div>
+
+    <div class="card">
+      <h2>📊 OCI 镜像冷拉基线 vs. P2P + SafeTensors GDS + DRAM 唤醒对比表</h2>
+      <table>
+        <thead><tr><th>评估维度</th><th>OCI 容器/S3 冷拉基线</th><th>✅ P2P + NVMe GDS + DRAM 休眠</th></tr></thead>
+        <tbody>
+          <tr><td>并发扩容就绪时间</td><td id="tBaseTime">840.0 s (14.0 min)</td><td id="tOptTime" style="color:#10B981;font-weight:700;">6.8 s (DRAM 唤醒 2.4s)</td></tr>
+          <tr><td>被迫常年预留的热缓冲卡</td><td id="tBaseGpus">48× H200</td><td id="tOptGpus" style="color:#38BDF8;font-weight:700;">16× H200 (省 32 卡)</td></tr>
+          <tr><td>3 年热缓冲池总成本 (TCO)</td><td id="tBaseTco">$3.46M</td><td id="tOptTco" style="color:#10B981;font-weight:700;">$1.15M (省 $2.31M)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function recalc() {
+  const gb = parseInt(document.getElementById('sGb').value, 10);
+  const rep = parseInt(document.getElementById('sRep').value, 10);
+  document.getElementById('vGb').textContent = gb;
+  document.getElementById('vRep').textContent = rep;
+
+  const scaleG = gb / 140.0;
+  const scaleR = rep / 16.0;
+  const coldTime = (6.8 * scaleG).toFixed(1);
+  const wakeTime = (2.4 * scaleG).toFixed(1);
+  const baseTime = Math.round(840 * scaleG);
+
+  const baseH200 = Math.max(8, Math.ceil((48 * scaleR) / 4) * 4);
+  const optH200 = Math.max(4, Math.ceil((16 * scaleR) / 4) * 4);
+  const baseTco = baseH200 * 0.072;
+  const optTco = optH200 * 0.072;
+  const saved = baseTco - optTco;
+  const pct = ((saved / baseTco) * 100).toFixed(1);
+
+  document.getElementById('kpiCold').textContent = coldTime + ' s';
+  document.getElementById('kpiWake').textContent = wakeTime + ' s';
+  document.getElementById('kpiGpus').textContent = optH200 + '× H200';
+  document.getElementById('kpiSaved').textContent = '-$' + saved.toFixed(2) + 'M (-' + pct + '%)';
+
+  document.getElementById('tBaseTime').textContent = baseTime + ' s (' + (baseTime / 60).toFixed(1) + ' min)';
+  document.getElementById('tOptTime').textContent = coldTime + ' s (DRAM 唤醒 ' + wakeTime + 's)';
+  document.getElementById('tBaseGpus').textContent = baseH200 + '× H200';
+  document.getElementById('tOptGpus').textContent = optH200 + '× H200 (省 ' + (baseH200 - optH200) + ' 卡)';
+  document.getElementById('tBaseTco').textContent = '$' + baseTco.toFixed(2) + 'M';
+  document.getElementById('tOptTco').textContent = '$' + optTco.toFixed(2) + 'M (省 $' + saved.toFixed(2) + 'M)';
+}
+recalc();
+</script>
+</body>
+</html>
