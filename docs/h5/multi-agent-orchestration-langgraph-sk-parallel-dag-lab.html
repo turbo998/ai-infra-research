@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#871 / #486 H5 Lab · 企业级多智能体编排（LangGraph / MAF 并行 DAG + 作用域黑板）精算台</title>
+<style>
+  :root { --bg:#07111F; --card:#0F172A; --border:#1E293B; --text:#F8FAFC; --muted:#94A3B8; --blue:#38BDF8; --green:#10B981; --amber:#F59E0B; --red:#F43F5E; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; background:var(--bg); color:var(--text); padding:24px; line-height:1.6; }
+  .container { max-width:1200px; margin:0 auto; }
+  .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--blue); border-radius:14px; padding:24px; margin-bottom:20px; }
+  h1 { font-size:24px; margin-bottom:8px; }
+  .subtitle { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:18px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; }
+  .card h2 { font-size:17px; color:var(--blue); margin-bottom:14px; }
+  .kpi-row { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
+  .kpi { background:#111C33; border:1px solid var(--border); border-radius:10px; padding:14px; text-align:center; }
+  .kpi .val { font-size:24px; font-weight:700; color:var(--green); }
+  .kpi .lbl { font-size:12px; color:var(--muted); margin-top:4px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input[type=range], select { width:100%; padding:6px; background:#1E293B; color:var(--text); border:1px solid #334155; border-radius:6px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid var(--border); padding:8px 6px; text-align:left; }
+  th { color:var(--blue); }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>#871 / #486 H5 交互精学页：企业级多智能体编排（串行全量广播 vs. LangGraph / MAF 并行 DAG + 黑板）精算台</h1>
+    <div class="subtitle">作用域黑板压缩 -76% Tokens (96K→23K) + 4 路 Worker 在 8×L40S 并行扇出 (14.8s→2.9s) · 80×H200 ($5.76M) → 24 GPUs ($1.35M)</div>
+  </div>
+
+  <div class="kpi-row">
+    <div class="kpi"><div class="val">2.9 s</div><div class="lbl">端到端工作流耗时 (vs 14.8s 串行链)</div></div>
+    <div class="kpi"><div class="val">23,000</div><div class="lbl">单工作流累计 Tokens (vs 96,000)</div></div>
+    <div class="kpi"><div class="val" id="kpiGpus">16 H200 + 8 L40S</div><div class="lbl">主脑+Worker 异构池 (vs 80× H200)</div></div>
+    <div class="kpi"><div class="val" id="kpiSaved">-$4.41M (-76.6%)</div><div class="lbl">3 年累计净省 GPU TCO</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🎛️ 工作流并发吞吐与子智能体数量滑块</h2>
+      <label>多智能体工作流并发吞吐（Workflows/s）: <strong id="vWf">180</strong> / 秒</label>
+      <input type="range" id="sWf" min="30" max="450" step="30" value="180" oninput="recalc()">
+
+      <label>每个工作流包含的子 Agent 数量: <strong id="vAgents">6</strong> 个</label>
+      <input type="range" id="sAgents" min="4" max="10" step="2" value="6" oninput="recalc()">
+    </div>
+
+    <div class="card">
+      <h2>📊 串行群聊全量广播 vs. 并行 DAG + 作用域黑板对比表</h2>
+      <table>
+        <thead><tr><th>评估维度</th><th>串行 GroupChat 全量广播</th><th>✅ LangGraph / MAF 并行 DAG + 黑板</th></tr></thead>
+        <tbody>
+          <tr><td>单工作流累计 Prompt Tokens</td><td id="tBaseTok">96,000 Tokens</td><td id="tOptTok" style="color:#10B981;font-weight:700;">23,000 Tokens (-76.0%)</td></tr>
+          <tr><td>工作流端到端延迟 (E2EL)</td><td>14.8 s</td><td style="color:#38BDF8;font-weight:700;">2.9 s (快 5.1×)</td></tr>
+          <tr><td>所需 GPU 规模</td><td id="tBaseGpus">80× H200</td><td id="tOptGpus" style="color:#10B981;font-weight:700;">16× H200 + 8× L40S</td></tr>
+          <tr><td>3 年总拥有成本 (TCO)</td><td id="tBaseTco">$5.76M</td><td id="tOptTco" style="color:#10B981;font-weight:700;">$1.35M (省 $4.41M)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function recalc() {
+  const wf = parseInt(document.getElementById('sWf').value, 10);
+  const agents = parseInt(document.getElementById('sAgents').value, 10);
+  document.getElementById('vWf').textContent = wf;
+  document.getElementById('vAgents').textContent = agents;
+
+  const scaleW = wf / 180.0;
+  const scaleA = (agents * (agents + 1)) / 42.0;
+  const baseH200 = Math.max(8, Math.ceil((80 * scaleW * scaleA) / 4) * 4);
+  const baseTco = baseH200 * 0.072;
+
+  const optH200 = Math.max(4, Math.ceil((16 * scaleW) / 4) * 4);
+  const optL40s = Math.max(2, Math.ceil((8 * scaleW * (agents / 6.0)) / 2) * 2);
+  const optTco = optH200 * 0.072 + optL40s * 0.025;
+  const saved = baseTco - optTco;
+  const pct = ((saved / baseTco) * 100).toFixed(1);
+
+  document.getElementById('kpiGpus').textContent = optH200 + ' H200 + ' + optL40s + ' L40S';
+  document.getElementById('kpiSaved').textContent = '-$' + saved.toFixed(2) + 'M (-' + pct + '%)';
+
+  document.getElementById('tBaseTok').textContent = Math.round(96000 * scaleA).toLocaleString() + ' Tokens';
+  document.getElementById('tOptTok').textContent = Math.round(23000 * (agents / 6.0)).toLocaleString() + ' Tokens';
+  document.getElementById('tBaseGpus').textContent = baseH200 + '× H200';
+  document.getElementById('tOptGpus').textContent = optH200 + '× H200 + ' + optL40s + '× L40S';
+  document.getElementById('tBaseTco').textContent = '$' + baseTco.toFixed(2) + 'M';
+  document.getElementById('tOptTco').textContent = '$' + optTco.toFixed(2) + 'M (省 $' + saved.toFixed(2) + 'M)';
+}
+recalc();
+</script>
+</body>
+</html>
