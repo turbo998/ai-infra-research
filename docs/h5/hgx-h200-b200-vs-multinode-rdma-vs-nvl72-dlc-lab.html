@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+  <title>#854 单机 8卡 HGX (H200/B200) vs. 多机 RDMA vs. 机柜级 GB200 NVL72 超节点与液冷交互实验室</title>
+  <style>
+    :root { --bg:#07111F; --panel:#0F1D33; --border:#1E3A5F; --cyan:#38BDF8; --green:#10B981; --amber:#F59E0B; --rose:#F43F5E; --text:#F8FAFC; --muted:#94A3B8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { background:var(--bg); color:var(--text); font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; padding:24px; line-height:1.6; }
+    .container { max-width:1260px; margin:0 auto; }
+    .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--cyan); border-radius:14px; padding:24px; margin-bottom:20px; }
+    .badge { display:inline-block; background:rgba(56,189,248,0.15); color:var(--cyan); border:1px solid var(--cyan); border-radius:999px; padding:4px 12px; font-size:12px; font-weight:700; margin-bottom:8px; }
+    h1 { font-size:23px; margin-bottom:8px; }
+    .sub { color:var(--muted); font-size:14px; }
+    .grid { display:grid; grid-template-columns:1.05fr 1.35fr; gap:20px; margin-bottom:20px; }
+    @media(max-width:960px){ .grid { grid-template-columns:1fr; } }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:20px; }
+    .card h2 { font-size:17px; color:var(--cyan); margin-bottom:14px; }
+    .control { margin-bottom:13px; }
+    .control label { display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px; }
+    .control input[type=range], .control select { width:100%; accent-color:var(--cyan); background:#091322; color:var(--text); border:1px solid var(--border); padding:6px; border-radius:6px; }
+    .kpi-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:16px; }
+    @media(max-width:680px){ .kpi-grid { grid-template-columns:1fr; } }
+    .kpi { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; }
+    .kpi .label { font-size:11.5px; color:var(--muted); }
+    .kpi .val { font-size:20px; font-weight:700; color:var(--green); margin-top:4px; }
+    .kpi .delta { font-size:11.5px; color:var(--cyan); margin-top:2px; }
+    .svg-box { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; margin-top:10px; overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+    th, td { border-bottom:1px solid var(--border); padding:9px 8px; text-align:left; }
+    th { color:var(--cyan); }
+    .nav { margin-top:16px; display:flex; gap:14px; flex-wrap:wrap; font-size:13px; }
+    .nav a { color:var(--cyan); text-decoration:none; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <span class="badge">#854 INTERACTIVE H5 LAB (#469) · 8-GPU HGX (H200/B200) VS MULTI-NODE RDMA VS RACK-SCALE GB200 NVL72 &amp; DLC SIZER</span>
+    <h1>企业级单机 8 卡 `HGX` vs. 多机 `RDMA` vs. 机柜级超节点（`GB200 NVL72`）与液冷红线（`&gt;45kW DLC`）精算沙盘</h1>
+    <p class="sub">面向 Cloud &amp; AI Solution Architect：拖动业务 QPS 与机房单柜供电上限 (15kW~140kW)，实时对比 8卡 HGX、多机 400G RDMA 与 72卡铜背板超节点 NVL72 的 All-to-All 延迟、PUE 液冷红线与 3 年 TCO。</p>
+  </div>
+
+  <div class="grid">
+    <div class="card" style="margin-bottom:0;">
+      <h2>🎛️ 业务流量、机房单柜供电上限与超节点硬件选型</h2>
+      <div class="control">
+        <label><span>671B/1T MoE 峰值请求率 Peak QPS</span><strong id="qpsVal">1,200 QPS</strong></label>
+        <input type="range" id="qps" min="200" max="2400" step="100" value="1200" />
+      </div>
+      <div class="control">
+        <label><span>机房单机柜供电与散热上限 (Rack Power Limit kW) [45kW 液冷红线]</span><strong id="kwVal">132 kW (支持冷板直液冷 DLC)</strong></label>
+        <input type="range" id="rackKw" min="15" max="140" step="5" value="132" />
+      </div>
+      <div class="control">
+        <label><span>硬件形态与互连架构 (Server / Rack Form Factor)</span></label>
+        <select id="hw">
+          <option value="nvl72" selected>✅ 机柜级超节点 GB200 NVL72 (72卡 1.8TB/s 铜背板 MNNVL + NVFP4, 需 132kW DLC)</option>
+          <option value="hgx_b200">📘 单机 8卡 HGX B200 (1,536GB/台 机内 NVLink5 闭环, 14.5kW/台, 支持风冷/RDHx)</option>
+          <option value="hgx_h200">📗 单机 8卡 HGX H200 (1,128GB/台 机内 NVLink4 闭环, 10.2kW/台, 传统风冷机房主力)</option>
+          <option value="multinode_rdma">⛔ 多机 8卡 H200 跨节点 400G RDMA EP=32 (跨机 All-to-All 480μs 慢 14.1×!)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:0;">
+      <h2>📊 实时 All-to-All 延迟、单卡吞吐、机房散热判定与 3 年 TCO</h2>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="label">每层 MoE All-to-All 通信耗时</div>
+          <div class="val" id="a2aOut">34 μs</div>
+          <div class="delta" id="a2aDelta">1.8 TB/s 铜背板 (比跨机 RDMA 快 14.12×)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">单张 GPU 有效吞吐 (tok/s/GPU)</div>
+          <div class="val" id="tputOut" style="color:var(--cyan);">8,450 tok/s</div>
+          <div class="delta">对比多机 RDMA 1,850 tok/s (4.57×)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">流式步间尾延迟 (P99 ITL)</div>
+          <div class="val" id="itlOut">6.8 ms</div>
+          <div class="delta">147 tok/s/人 丝滑流式输出</div>
+        </div>
+        <div class="kpi">
+          <div class="label">机房冷却方式与 PUE 判定</div>
+          <div class="val" id="coolOut">冷板 DLC (PUE 1.11)</div>
+          <div class="delta" id="coolDelta">✅ 机房支持 132kW 液冷超节点</div>
+        </div>
+        <div class="kpi">
+          <div class="label">承载 1,200 QPS 所需 GPU 规模</div>
+          <div class="val" id="gpuOut">36× GB200</div>
+          <div class="delta" id="gpuDelta">对比多机 RDMA 128× H200 (-71.9%)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">3 年总拥有成本与净节省</div>
+          <div class="val" id="tcoOut">$3.62M (-$5.60M)</div>
+          <div class="delta">vs $9.22M Multi-Node Baseline</div>
+        </div>
+      </div>
+
+      <!-- Inline SVG: 8-GPU HGX Boundary vs 72-GPU Copper NVL72 Backplane -->
+      <div class="svg-box">
+        <svg viewBox="0 0 640 205" width="100%" height="205" font-family="'Segoe UI','PingFang SC',sans-serif">
+          <text x="12" y="20" fill="#38BDF8" font-size="13" font-weight="700">图 1：为什么跨出 8 卡机箱跑 EP=32 会掉进“带宽悬崖”？8卡 HGX vs. 72卡 NVL72 铜背板</text>
+          <rect x="12" y="30" width="612" height="162" rx="8" fill="#0B1628" stroke="#1E3A5F" />
+
+          <!-- Left: Multi-Node 8-GPU Islands -->
+          <rect x="24" y="48" width="265" height="130" rx="8" fill="#1E1B2E" stroke="#F43F5E"/>
+          <text x="36" y="68" fill="#FDA4AF" font-size="11.5" font-weight="700">⛔ 多机 8卡 HGX 孤岛 (EP=32 跨 4 机)</text>
+          <rect x="38" y="80" width="95" height="36" rx="4" fill="#0F172A" stroke="#38BDF8"/>
+          <text x="44" y="102" fill="#38BDF8" font-size="10">Node0: 900GB/s</text>
+          <rect x="178" y="80" width="95" height="36" rx="4" fill="#0F172A" stroke="#38BDF8"/>
+          <text x="184" y="102" fill="#38BDF8" font-size="10">Node1: 900GB/s</text>
+          <line x1="133" y1="98" x2="178" y2="98" stroke="#F43F5E" stroke-width="2.5" stroke-dasharray="3,2"/>
+          <text x="38" y="138" fill="#FDA4AF" font-size="10.5" font-weight="700">⚡ 跨机骤降 18× 至 50 GB/s RDMA!</text>
+          <text x="38" y="158" fill="#94A3B8" font-size="10">All-to-All 耗时 480 μs/层 · 需 128× H200</text>
+
+          <!-- Right: Rack-Scale 72-GPU Copper Supernode -->
+          <rect x="315" y="48" width="292" height="130" rx="8" fill="#064E3B" stroke="#10B981" stroke-width="1.5"/>
+          <text x="328" y="68" fill="#6EE7B7" font-size="11.5" font-weight="700">✅ GB200 NVL72 铜背板超节点 (72卡统一域)</text>
+          <rect x="330" y="80" width="260" height="40" rx="5" fill="#0F172A" stroke="#10B981"/>
+          <text x="342" y="104" fill="#6EE7B7" font-size="11" font-weight="700">72× GPU 全互连 1.8 TB/s 0W 无源铜背板</text>
+          <text x="330" y="140" fill="#F8FAFC" font-size="10.5" font-weight="700">🚀 EP=36/72 All-to-All 仅 34 μs/层 (快 14.12×!)</text>
+          <text x="330" y="160" fill="#FDE68A" font-size="10">132 kW 冷板直液冷 DLC (PUE 1.11) · 仅需 36× GB200</text>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>📐 单机 8 卡 HGX vs. 多机 RDMA vs. 机柜超节点 NVL72 选型对照表</h2>
+    <table>
+      <thead>
+        <tr><th>硬件方案</th><th>Scale-Up 域</th><th>单柜功耗与冷却要求</th><th>MoE 单卡吞吐</th><th>1,200 QPS 集群与 3年 TCO</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>⛔ 多机 8卡 H200 (跨机 RDMA EP=32)</td><td>8 GPUs / 台</td><td>25–35 kW (风冷)</td><td>1,850 tok/s</td><td>128× H200 ($9.22M)</td></tr>
+        <tr><td>📗 单机 8卡 HGX H200 (机内 TP/EP=8)</td><td>8 GPUs (1.13TB)</td><td>10.2 kW/台 (风冷/RDHx)</td><td>3,800 tok/s</td><td>64× H200 ($4.61M, 传统机房首选)</td></tr>
+        <tr><td>📘 单机 8卡 HGX B200 (机内 NVFP4)</td><td>8 GPUs (1.54TB)</td><td>14.5 kW/台 (RDHx/DLC)</td><td>6,200 tok/s</td><td>40× B200 ($4.56M)</td></tr>
+        <tr><td><strong>✅ 机柜超节点 GB200 NVL72 (双36卡域)</strong></td><td><strong>72 GPUs (13.8TB)</strong></td><td><strong>132 kW/柜 (强制冷板 DLC)</strong></td><td><strong>8,450 tok/s (4.57×)</strong></td><td><strong>36× GB200 ($3.62M, 省 -$5.60M)</strong></td></tr>
+      </tbody>
+    </table>
+    <div class="nav">
+      <a href="../components/enterprise-hgx-h200-b200-vs-multinode-rdma-vs-gb200-nvl72-dlc-tco-sizer-faq.md">📘 中文深度 FAQ 指南</a>
+      <a href="../components/enterprise-hgx-h200-b200-vs-multinode-rdma-vs-gb200-nvl72-dlc-tco-sizer-faq.en.md">📗 English FAQ Guide</a>
+      <a href="../reports/enterprise-hgx-h200-b200-vs-multinode-rdma-vs-gb200-nvl72-dlc-tco-sizer.html">🧮 独立 HTML Sizer</a>
+      <a href="../reports/enterprise-hgx-h200-b200-vs-multinode-rdma-vs-gb200-nvl72-dlc-tco-sizer-cards.html">📊 7-Card 测评简报</a>
+      <a href="index.html">🏠 返回 H5 精学馆首页</a>
+    </div>
+  </div>
+</div>
+
+<script>
+  function update() {
+    const qps = parseFloat(document.getElementById('qps').value);
+    const rackKw = parseInt(document.getElementById('rackKw').value, 10);
+    const hw = document.getElementById('hw').value;
+
+    document.getElementById('qpsVal').textContent = qps.toLocaleString() + ' QPS';
+    document.getElementById('kwVal').textContent = rackKw + ' kW (' + (rackKw >= 120 ? '支持 NVL72 冷板 DLC' : (rackKw > 45 ? '支持冷板 DLC 高密柜' : '⚠️ 传统风冷机柜 <45kW')) + ')';
+
+    const scale = qps / 1200.0;
+    const baseGpus = Math.round(128 * scale);
+    const baseTco = baseGpus * 0.072;
+
+    let a2a = '34 μs';
+    let tput = 8450;
+    let itl = '6.8 ms';
+    let cool = '冷板 DLC (PUE 1.11)';
+    let coolSub = rackKw >= 120 ? '✅ 机房满足 132kW NVL72 部署条件' : '⛔ 机房单柜不足 120kW! 请改选 8卡 HGX';
+    let gpus = Math.max(8, Math.round(36 * scale));
+    let unitCost = 0.1005;
+    let gpuName = 'GB200';
+
+    if (hw === 'hgx_b200') {
+      a2a = '52 μs (机内8卡)';
+      tput = 6200;
+      itl = '8.2 ms';
+      cool = rackKw > 45 ? '冷板 DLC (PUE 1.13)' : '背门 RDHx / 风冷';
+      coolSub = '单台 14.5kW，兼容存量机房';
+      gpus = Math.max(8, Math.round(40 * scale));
+      unitCost = 0.114;
+      gpuName = 'B200';
+    } else if (hw === 'hgx_h200') {
+      a2a = '85 μs (机内8卡)';
+      tput = 3800;
+      itl = '11.5 ms';
+      cool = '风冷 / RDHx (PUE 1.32)';
+      coolSub = '单台 10.2kW，零液冷改造即可上架';
+      gpus = Math.max(8, Math.round(64 * scale));
+      unitCost = 0.072;
+      gpuName = 'H200';
+    } else if (hw === 'multinode_rdma') {
+      a2a = '480 μs (跨机RDMA)';
+      tput = 1850;
+      itl = '13.8 ms';
+      cool = '传统风冷 (PUE 1.45)';
+      coolSub = '跨机 All-to-All 拖慢吞吐';
+      gpus = baseGpus;
+      unitCost = 0.072;
+      gpuName = 'H200';
+    }
+
+    const curTco = gpus * unitCost;
+    const saved = Math.max(0, baseTco - curTco);
+
+    document.getElementById('a2aOut').textContent = a2a;
+    document.getElementById('tputOut').textContent = tput.toLocaleString() + ' tok/s';
+    document.getElementById('itlOut').textContent = itl;
+    document.getElementById('coolOut').textContent = cool;
+    document.getElementById('coolDelta').textContent = coolSub;
+    document.getElementById('gpuOut').textContent = gpus + '× ' + gpuName;
+    document.getElementById('tcoOut').textContent = '$' + curTco.toFixed(2) + 'M (-$' + saved.toFixed(2) + 'M)';
+  }
+
+  ['qps','rackKw','hw'].forEach(id => document.getElementById(id).addEventListener('input', update));
+  update();
+</script>
+</body>
+</html>
