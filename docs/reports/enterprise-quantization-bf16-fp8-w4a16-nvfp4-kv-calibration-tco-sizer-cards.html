@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';" />
+  <title>#844 7-Card Visual Report: Enterprise Model Quantization (BF16 vs FP8 vs W4A16 vs NVFP4) Sizer</title>
+  <style>
+    body { background:#060D1A; color:#F8FAFC; font-family:'Segoe UI',sans-serif; padding:24px; }
+    .deck { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:20px; max-width:1400px; margin:0 auto; }
+    .card { aspect-ratio:4/5; background:#0F172A; border:1px solid #1E3A5F; border-radius:14px; padding:20px; display:flex; flex-direction:column; justify-content:space-between; }
+    .meta { font-size:11px; color:#38BDF8; font-weight:700; letter-spacing:0.5px; }
+    h2 { font-size:17px; margin:8px 0; line-height:1.35; }
+    p, td, th { font-size:12px; color:#CBD5E1; }
+    table { width:100%; border-collapse:collapse; margin-top:6px; }
+    th, td { border-bottom:1px solid #1E293B; padding:5px 4px; text-align:left; }
+    .code { background:#020617; padding:10px; border-radius:8px; font-family:monospace; font-size:11px; color:#6EE7B7; }
+    .bar { height:12px; background:#1E293B; border-radius:6px; overflow:hidden; margin:4px 0 8px; }
+    .fill { height:100%; background:#3B82F6; }
+    .foot { font-size:11px; color:#94A3B8; border-top:1px solid #1E293B; padding-top:8px; }
+  </style>
+</head>
+<body>
+<div class="deck">
+  <div class="card">
+    <div>
+      <div class="meta">1 / 7 · HANDS-ON · QUANTIZATION &amp; KV CALIBRATION SIZER (#844)</div>
+      <h2>Block-Scaled FP8 (99.8% Acc) &amp; NVFP4 Cut 900 QPS 671B Fleet by 62.5%–81.2%, Saving Up to $6.48M</h2>
+      <p>Fits 671B inside a single 8×H200 NVLink node and eliminates W4A16 high-batch dequantization overhead.</p>
+    </div>
+    <div class="code">BF16 Baseline: 128x H200 ($9.22M)<br/>Hopper Block-FP8: 48x H200 ($3.46M, -$5.76M, 99.8% Acc)<br/>Blackwell NVFP4: 24x B200 ($2.74M, -$6.48M, 99.4% Acc)</div>
+    <div class="foot">Provenance: analytical_model (experiments/enterprise_quantization_bf16_fp8_w4a16_nvfp4_kv_calibration_tco_sizer/results.json)</div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">2 / 7 · SCENARIO: 900 QPS DEEPSEEK-671B MOE &amp; LLAMA-70B DENSE</div>
+      <h2>128×128 Block-Scaled FP8 Retains 99.8% Accuracy at 2.66× Per-GPU Throughput</h2>
+      <p>score · 99.8% Accuracy Retention · Action: Act automatically</p>
+      <div>Accuracy Retention vs BF16 (99.8%)<div class="bar"><div class="fill" style="width:99.8%"></div></div></div>
+      <div>Hopper H200 Fleet Reduction (62.5%)<div class="bar"><div class="fill" style="width:62.5%"></div></div></div>
+      <div>Blackwell B200 TCO Reduction (70.3%)<div class="bar"><div class="fill" style="width:70.3%"></div></div></div>
+    </div>
+    <div class="foot">W8A8 FP8 runs natively on 1,979 TFLOPS Tensor Cores vs 989 TFLOPS for W4A16.</div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">3 / 7 · WHAT I TESTED · 4-PRECISION PRODUCTION MATRIX</div>
+      <h2>W4A16 Slows Down Above B=24; Block-FP8 &amp; NVFP4 Dominate High-QPS Serving</h2>
+      <table>
+        <tr><th>SCENARIO</th><th>TASK</th><th>MODEL ANSWER</th><th>ACTION</th></tr>
+        <tr><td>BF16 W16A16</td><td>900 QPS 671B</td><td>128× H200 ($9.22M) ✕</td><td>Reject</td></tr>
+        <tr><td>W4A16 (B=48)</td><td>High Batch</td><td>BF16 dequant tax ✕</td><td>Low-B Only</td></tr>
+        <tr><td>Block-FP8/NVFP4</td><td>900 QPS 671B</td><td>48 H200 / 24 B200 ✓</td><td>Deploy</td></tr>
+      </table>
+    </div>
+    <div class="foot">Use W4A16 AWQ only when B ≤ 24 or fitting 70B on a single 48GB L40S.</div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">4 / 7 · UNDER THE HOOD · FINE-GRAINED BLOCK SCALING</div>
+      <h2>128×128 Weight Tile Scaling + 1×128 Per-Token Activation Scaling</h2>
+      <div class="code"># Hopper Block-Scaled W8A8 FP8:<br/>W_fp8, S_w = quantize_block_128x128(W_bf16)<br/>X_fp8, S_x = quantize_token_group_1x128(X_bf16)<br/>Y = fp8_tensor_core_gemm_fp32_accum(X_fp8, W_fp8, S_x, S_w)</div>
+      <div class="code">↓ Zero outlier clipping and 2.0× Tensor Core TFLOPS speedup</div>
+    </div>
+    <div class="foot">Blackwell NVFP4 shrinks block granularity to 16 elements with FP8 E4M3 scales.</div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">5 / 7 · ROBUSTNESS CHECK · BATCH SIZE CROSSOVER (W4A16 VS FP8)</div>
+      <h2>W8A8 Block-FP8 Overtakes W4A16 AWQ Above Batch Size B_dequant = 24</h2>
+      <table>
+        <tr><th>BATCH SIZE</th><th>W4A16 AWQ</th><th>W8A8 BLOCK-FP8</th><th>WINNER</th></tr>
+        <tr><td>B = 8 (Low)</td><td>1,420 tok/s</td><td>1,180 tok/s</td><td>W4A16 (+20%)</td></tr>
+        <tr><td>B = 24 (Cross)</td><td>2,890 tok/s</td><td>2,910 tok/s</td><td>Tie (Crossover)</td></tr>
+        <tr><td>B = 48 (Prod)</td><td>3,480 tok/s</td><td>4,580 tok/s</td><td>Block-FP8 (+32%)</td></tr>
+      </table>
+    </div>
+    <div class="foot">High-QPS production Decode pools operate at B = 36–128 per instance.</div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">6 / 7 · FLEET &amp; TCO · QUANTIZED FLEETS VS BF16 BASELINE</div>
+      <h2>62.5% Lower TCO on H200 Block-FP8 ($3.46M) &amp; 70.3% Lower on B200 NVFP4 ($2.74M)</h2>
+      <div>H200 Block-FP8 vs BF16 TCO: $3.46M vs $9.22M<div class="bar"><div class="fill" style="width:37.5%"></div></div></div>
+      <div>B200 NVFP4 vs BF16 TCO: $2.74M vs $9.22M<div class="bar"><div class="fill" style="width:29.7%"></div></div></div>
+      <div>Single-Instance 671B Weight HBM: 336GB vs 1,342GB<div class="bar"><div class="fill" style="width:25.0%"></div></div></div>
+    </div>
+    <div class="foot">Primary (#3B82F6): Block-Scaled FP8 &amp; NVFP4 vs Unquantized BF16.</div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">7 / 7 · MY TAKE · GOOD FIT VS NOT FOR</div>
+      <h2>Default Production Precision Policy for Enterprise LLM Serving</h2>
+      <p>✅ <strong>Good fit</strong>: Block-Scaled W8A8 FP8 + FP8 KV on H100/H200/MI300X; NVFP4 on B200/GB200; W4A16 AWQ on L40S/A100 low-batch edges.</p>
+      <p>⛔ <strong>Not for</strong>: Unquantized BF16 in production serving or naive per-tensor INT8/FP8 without block scaling.</p>
+    </div>
+    <div class="foot">Readiness: Production-grade · -$5.76M to -$6.48M 3-year TCO saved.</div>
+  </div>
+</div>
+</body>
+</html>

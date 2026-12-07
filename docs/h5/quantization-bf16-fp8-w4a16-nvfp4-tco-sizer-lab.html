@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+  <title>#844 模型量化精度与吞吐权衡 (BF16 vs Block-FP8 vs W4A16 AWQ vs NVFP4) 交互精读实验室</title>
+  <style>
+    :root { --bg:#07111F; --panel:#0F1D33; --border:#1E3A5F; --cyan:#38BDF8; --green:#10B981; --amber:#F59E0B; --rose:#F43F5E; --text:#F8FAFC; --muted:#94A3B8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { background:var(--bg); color:var(--text); font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; padding:24px; line-height:1.6; }
+    .container { max-width:1260px; margin:0 auto; }
+    .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--cyan); border-radius:14px; padding:24px; margin-bottom:20px; }
+    .badge { display:inline-block; background:rgba(56,189,248,0.15); color:var(--cyan); border:1px solid var(--cyan); border-radius:999px; padding:4px 12px; font-size:12px; font-weight:700; margin-bottom:8px; }
+    h1 { font-size:23px; margin-bottom:8px; }
+    .sub { color:var(--muted); font-size:14px; }
+    .grid { display:grid; grid-template-columns:1.05fr 1.35fr; gap:20px; margin-bottom:20px; }
+    @media(max-width:960px){ .grid { grid-template-columns:1fr; } }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:20px; }
+    .card h2 { font-size:17px; color:var(--cyan); margin-bottom:14px; }
+    .control { margin-bottom:13px; }
+    .control label { display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px; }
+    .control input[type=range], .control select { width:100%; accent-color:var(--cyan); background:#091322; color:var(--text); border:1px solid var(--border); padding:6px; border-radius:6px; }
+    .kpi-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:16px; }
+    @media(max-width:680px){ .kpi-grid { grid-template-columns:1fr; } }
+    .kpi { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; }
+    .kpi .label { font-size:11.5px; color:var(--muted); }
+    .kpi .val { font-size:20px; font-weight:700; color:var(--green); margin-top:4px; }
+    .kpi .delta { font-size:11.5px; color:var(--cyan); margin-top:2px; }
+    .svg-box { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; margin-top:10px; overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+    th, td { border-bottom:1px solid var(--border); padding:9px 8px; text-align:left; }
+    th { color:var(--cyan); }
+    .nav { margin-top:16px; display:flex; gap:14px; flex-wrap:wrap; font-size:13px; }
+    .nav a { color:var(--cyan); text-decoration:none; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <span class="badge">#844 INTERACTIVE H5 LAB (#459) · BF16 VS BLOCK-FP8 VS W4A16 AWQ VS BLACKWELL NVFP4 SIZER</span>
+    <h1>企业级模型量化精度与吞吐权衡（BF16 vs. Block-FP8 vs. W4A16 AWQ vs. NVFP4）精算沙盘</h1>
+    <p class="sub">面向 Cloud &amp; AI Solution Architect：拖动并发 Batch Size 与精度选项，实时观测 W4A16 反量化在 B=24 处的吞吐反超拐点、671B 单机 8×H200 装卡跳变与 3 年 TCO。</p>
+  </div>
+
+  <div class="grid">
+    <div class="card" style="margin-bottom:0;">
+      <h2>🎛️ 业务流量、并发 Batch 水位与量化精度格式</h2>
+      <div class="control">
+        <label><span>峰值并发请求率 Peak QPS</span><strong id="qpsVal">900 QPS</strong></label>
+        <input type="range" id="qps" min="150" max="1800" step="50" value="900" />
+      </div>
+      <div class="control">
+        <label><span>单实例运行并发 Batch Size (B_local) [W4A16 vs FP8 拐点 B=24]</span><strong id="bVal">48 并发 (高并发算力受限区)</strong></label>
+        <input type="range" id="batch" min="4" max="96" step="4" value="48" />
+      </div>
+      <div class="control">
+        <label><span>权重量化与 KV Cache 精度方案 (Precision Scheme)</span></label>
+        <select id="prec">
+          <option value="fp8" selected>✅ Hopper 原生 128×128 Block-Scaled W8A8 FP8 + FP8 KV (99.8% 精度, 48×H200)</option>
+          <option value="nvfp4">🚀 Blackwell 16元素微块 NVFP4 W4A4 + FP8 KV (99.4% 精度, 24×B200)</option>
+          <option value="w4a16">⚖️ 权重量化 W4A16 AWQ (B≤24 省带宽，B&gt;24 因 BF16 反量化算子比 FP8 慢 24%!)</option>
+          <option value="bf16">⛔ 未量化原生 BF16 W16A16 (671B 占 1,342GB 被迫跨机，128×H200)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:0;">
+      <h2>📊 实时权重显存、精度保持率、单卡吞吐与 3 年 TCO 测算</h2>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="label">671B 模型权重总显存</div>
+          <div class="val" id="wMemOut">671 GB</div>
+          <div class="delta" id="wMemDelta">单机 8×H200 (1,128GB) 完美装下!</div>
+        </div>
+        <div class="kpi">
+          <div class="label">数学/代码基准精度保持率</div>
+          <div class="val" id="accOut" style="color:var(--cyan);">99.8%</div>
+          <div class="delta">128×128 块缩放消除离群值截断</div>
+        </div>
+        <div class="kpi">
+          <div class="label">单卡有效吞吐 (tok/s/GPU)</div>
+          <div class="val" id="tputOut">4,580 tok/s</div>
+          <div class="delta" id="tputDelta">对比 BF16 基线 1,720 tok/s (2.66×)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">硬件 Tensor Core 引擎速率</div>
+          <div class="val" id="tcOut">1,979 TFLOPS</div>
+          <div class="delta" id="tcDelta">原生 FP8 Tensor Core (2× BF16)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">承载 900 QPS 所需 GPU 规模</div>
+          <div class="val" id="gpuOut">48× H200</div>
+          <div class="delta" id="gpuDelta">对比 BF16 基线 128× H200 (-62.5%)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">3 年集群 TCO 与净节省</div>
+          <div class="val" id="tcoOut">$3.46M (-$5.76M)</div>
+          <div class="delta">vs $9.22M BF16 Baseline</div>
+        </div>
+      </div>
+
+      <!-- Inline SVG: W4A16 vs W8A8 FP8 vs NVFP4 Throughput Crossover Curve -->
+      <div class="svg-box">
+        <svg viewBox="0 0 640 215" width="100%" height="215" font-family="'Segoe UI','PingFang SC',sans-serif">
+          <text x="12" y="20" fill="#38BDF8" font-size="13" font-weight="700">图 1：为什么高并发下 W8A8 FP8 反超 W4A16 AWQ？单卡吞吐随 Batch Size 交叉曲线</text>
+          <rect x="12" y="30" width="612" height="172" rx="8" fill="#0B1628" stroke="#1E3A5F" />
+          <line x1="55" y1="175" x2="595" y2="175" stroke="#475569" stroke-width="1.5" />
+          <line x1="55" y1="175" x2="55" y2="45" stroke="#475569" stroke-width="1.5" />
+
+          <!-- BF16 Curve (Red, lowest) -->
+          <path d="M 60 168 Q 220 152 580 138" fill="none" stroke="#F43F5E" stroke-width="2" />
+          <text x="455" y="152" fill="#FDA4AF" font-size="10.5" font-weight="700">⛔ BF16 (1,720 tok/s)</text>
+
+          <!-- W4A16 Curve (Amber: starts higher at low B, flattens due to BF16 dequant) -->
+          <path d="M 60 142 Q 180 112 580 105" fill="none" stroke="#F59E0B" stroke-width="2.5" />
+          <text x="395" y="120" fill="#FBBF24" font-size="10.5" font-weight="700">⚖️ W4A16 AWQ (B&gt;24 受反量化与16-bit算力拖累)</text>
+
+          <!-- W8A8 Block-FP8 Curve (Green: crosses above W4A16 at B=24) -->
+          <path d="M 60 152 Q 190 115 580 72" fill="none" stroke="#10B981" stroke-width="3" />
+          <text x="385" y="68" fill="#6EE7B7" font-size="10.5" font-weight="700">✅ W8A8 Block-FP8 (4,580 tok/s on H200)</text>
+
+          <!-- NVFP4 B200 Curve (Cyan, top) -->
+          <path d="M 60 130 Q 190 85 580 48" fill="none" stroke="#38BDF8" stroke-width="2.5" stroke-dasharray="5,3" />
+          <text x="225" y="56" fill="#38BDF8" font-size="10.5" font-weight="700">🚀 Blackwell NVFP4 W4A4 (9,150 tok/s on B200)</text>
+
+          <!-- Crossover vertical line at B=24 -->
+          <line x1="190" y1="45" x2="190" y2="175" stroke="#A855F7" stroke-dasharray="3,3" />
+          <circle cx="190" cy="118" r="5" fill="#A855F7" />
+          <text x="125" y="192" fill="#C084FC" font-size="10.5" font-weight="700">反超拐点 B_dequant = 24</text>
+          <circle id="bDot" cx="325" cy="88" r="6" fill="#10B981" stroke="#FFF" stroke-width="1.5" />
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>📐 四大量化精度工程选型决策表</h2>
+    <table>
+      <thead>
+        <tr><th>量化方案</th><th>671B 权重显存</th><th>精度保持率</th><th>核心优势与瓶颈</th><th>900 QPS 集群与 3年 TCO</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>⛔ 原生 BF16 (W16A16)</td><td>1,342 GB (跨双机)</td><td>100.0%</td><td>显存与带宽翻倍，算力减半</td><td>128× H200 ($9.22M)</td></tr>
+        <tr><td>⚖️ W4A16 AWQ (Marlin)</td><td>336 GB</td><td>98.6%</td><td>B≤24 省带宽，B&gt;24 受反量化拖累</td><td>64× H200 ($4.61M)</td></tr>
+        <tr><td><strong>✅ Block-Scaled FP8 (W8A8)</strong></td><td><strong>671 GB (单机8×H200)</strong></td><td><strong>99.8%</strong></td><td><strong>原生 FP8 Tensor Core 算力翻倍</strong></td><td><strong>48× H200 ($3.46M, 省 -$5.76M)</strong></td></tr>
+        <tr><td><strong>🚀 Blackwell NVFP4 (W4A4)</strong></td><td><strong>336 GB</strong></td><td><strong>99.4%</strong></td><td><strong>16元素微块 + 9,000 TFLOPS FP4</strong></td><td><strong>24× B200 ($2.74M, 省 -$6.48M)</strong></td></tr>
+      </tbody>
+    </table>
+    <div class="nav">
+      <a href="../components/enterprise-quantization-bf16-fp8-w4a16-nvfp4-kv-calibration-tco-sizer-faq.md">📘 中文深度 FAQ 指南</a>
+      <a href="../components/enterprise-quantization-bf16-fp8-w4a16-nvfp4-kv-calibration-tco-sizer-faq.en.md">📗 English FAQ Guide</a>
+      <a href="../reports/enterprise-quantization-bf16-fp8-w4a16-nvfp4-kv-calibration-tco-sizer.html">🧮 独立 HTML Sizer</a>
+      <a href="../reports/enterprise-quantization-bf16-fp8-w4a16-nvfp4-kv-calibration-tco-sizer-cards.html">📊 7-Card 测评简报</a>
+      <a href="index.html">🏠 返回 H5 精学馆首页</a>
+    </div>
+  </div>
+</div>
+
+<script>
+  function update() {
+    const qps = parseFloat(document.getElementById('qps').value);
+    const batch = parseInt(document.getElementById('batch').value, 10);
+    const prec = document.getElementById('prec').value;
+
+    document.getElementById('qpsVal').textContent = qps + ' QPS';
+    document.getElementById('bVal').textContent = batch + ' 并发 (' + (batch <= 24 ? '低并发访存受限区: W4A16 占优' : '高并发算力受限区: W8A8 FP8 / NVFP4 占优') + ')';
+
+    const scale = qps / 900.0;
+    const baseGpus = Math.round(128 * scale);
+    const baseTco = baseGpus * 0.072;
+
+    let wMem = '671 GB';
+    let acc = '99.8%';
+    let tput = 4580;
+    let tc = '1,979 TFLOPS';
+    let gpus = Math.round(48 * scale);
+    let unitCost = 0.072;
+    let gpuName = 'H200';
+
+    if (prec === 'nvfp4') {
+      wMem = '336 GB';
+      acc = '99.4%';
+      tput = 9150;
+      tc = '9,000 TFLOPS (FP4)';
+      gpus = Math.round(24 * scale);
+      unitCost = 0.114;
+      gpuName = 'B200';
+    } else if (prec === 'w4a16') {
+      wMem = '336 GB';
+      acc = '98.6%';
+      tput = batch <= 24 ? 4100 : 3480;
+      tc = '989 TFLOPS (BF16+反量化)';
+      gpus = Math.round((batch <= 24 ? 52 : 64) * scale);
+    } else if (prec === 'bf16') {
+      wMem = '1,342 GB (跨双机)';
+      acc = '100.0%';
+      tput = 1720;
+      tc = '989 TFLOPS (BF16)';
+      gpus = baseGpus;
+    }
+
+    const curTco = gpus * unitCost;
+    const saved = Math.max(0, baseTco - curTco);
+
+    document.getElementById('wMemOut').textContent = wMem;
+    document.getElementById('accOut').textContent = acc;
+    document.getElementById('tputOut').textContent = tput.toLocaleString() + ' tok/s';
+    document.getElementById('tcOut').textContent = tc;
+    document.getElementById('gpuOut').textContent = gpus + '× ' + gpuName;
+    document.getElementById('tcoOut').textContent = '$' + curTco.toFixed(2) + 'M (-$' + saved.toFixed(2) + 'M)';
+
+    const dotX = Math.round(60 + ((batch - 4) / 92.0) * 520);
+    document.getElementById('bDot').setAttribute('cx', dotX);
+  }
+
+  ['qps','batch','prec'].forEach(id => document.getElementById(id).addEventListener('input', update));
+  update();
+</script>
+</body>
+</html>
