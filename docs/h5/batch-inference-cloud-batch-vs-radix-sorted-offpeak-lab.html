@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#868 / #483 H5 Lab · 企业级批量异步推理（Cloud Batch API vs. 字典序排序 + 夜间潮汐池）精算台</title>
+<style>
+  :root { --bg:#07111F; --card:#0F172A; --border:#1E293B; --text:#F8FAFC; --muted:#94A3B8; --blue:#38BDF8; --green:#10B981; --amber:#F59E0B; --red:#F43F5E; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; background:var(--bg); color:var(--text); padding:24px; line-height:1.6; }
+  .container { max-width:1200px; margin:0 auto; }
+  .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--blue); border-radius:14px; padding:24px; margin-bottom:20px; }
+  h1 { font-size:24px; margin-bottom:8px; }
+  .subtitle { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:18px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; }
+  .card h2 { font-size:17px; color:var(--blue); margin-bottom:14px; }
+  .kpi-row { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
+  .kpi { background:#111C33; border:1px solid var(--border); border-radius:10px; padding:14px; text-align:center; }
+  .kpi .val { font-size:24px; font-weight:700; color:var(--green); }
+  .kpi .lbl { font-size:12px; color:var(--muted); margin-top:4px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input[type=range], select { width:100%; padding:6px; background:#1E293B; color:var(--text); border:1px solid #334155; border-radius:6px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid var(--border); padding:8px 6px; text-align:left; }
+  th { color:var(--blue); }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>#868 / #483 H5 交互精学页：企业级批量异步推理（Cloud Batch 50%折扣 vs. 字典序重排 + 夜间潮汐池）精算台</h1>
+    <div class="subtitle">DuckDB 字典序前缀排序 (Prefix 命中率 18% → 94.5%) + 夜间免费借用在线池闲置 H200 消化 75% 批量 · 64×H200 ($4.61M) → 16×H200 ($1.15M)</div>
+  </div>
+
+  <div class="kpi-row">
+    <div class="kpi"><div class="val">94.5%</div><div class="lbl">字典序排序后 Prefix 命中率 (vs 18.0%)</div></div>
+    <div class="kpi"><div class="val">7,400 tok/s</div><div class="lbl">单卡高吞吐大 Batch 产出 (4.0×)</div></div>
+    <div class="kpi"><div class="val" id="kpiGpus">16× H200 (+夜间借卡)</div><div class="lbl">专用批处理采购卡数 (vs 64× H200)</div></div>
+    <div class="kpi"><div class="val" id="kpiSaved">-$3.46M (-75.0%)</div><div class="lbl">3 年累计净省批处理 TCO</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🎛️ 日均批处理 Token 总量与夜间借卡比例滑块</h2>
+      <label>日均离线批处理 Token 总量（十亿 Tokens/天）: <strong id="vTok">15</strong>B / 天</label>
+      <input type="range" id="sTok" min="3" max="45" step="3" value="15" oninput="recalc()">
+
+      <label>由夜间空闲推理卡潮汐消化的任务占比: <strong id="vNight">75</strong>%</label>
+      <input type="range" id="sNight" min="25" max="90" step="5" value="75" oninput="recalc()">
+    </div>
+
+    <div class="card">
+      <h2>📊 乱序独占批处理池 vs. 字典序排序 + 夜间潮汐池对比表</h2>
+      <table>
+        <thead><tr><th>评估维度</th><th>乱序 FIFO 独占池基线</th><th>✅ 字典序重排 + 夜间潮汐池</th></tr></thead>
+        <tbody>
+          <tr><td>Prefix Cache 命中率</td><td>18.0%</td><td style="color:#10B981;font-weight:700;">94.5% (ORDER BY 聚簇)</td></tr>
+          <tr><td>专用批处理 GPU 采购数</td><td id="tBaseGpus">64× H200</td><td id="tOptGpus" style="color:#38BDF8;font-weight:700;">16× H200 (+夜间免费借卡)</td></tr>
+          <tr><td>3 年批处理总拥有成本</td><td id="tBaseTco">$4.61M</td><td id="tOptTco" style="color:#10B981;font-weight:700;">$1.15M (省 $3.46M)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function recalc() {
+  const tok = parseInt(document.getElementById('sTok').value, 10);
+  const night = parseInt(document.getElementById('sNight').value, 10);
+  document.getElementById('vTok').textContent = tok;
+  document.getElementById('vNight').textContent = night;
+
+  const scale = tok / 15.0;
+  const baseH200 = Math.max(4, Math.ceil((64 * scale) / 4) * 4);
+  const baseTco = baseH200 * 0.072;
+
+  const dayShare = (100 - night) / 25.0;
+  const optH200 = Math.max(4, Math.ceil((16 * scale * dayShare) / 4) * 4);
+  const optTco = optH200 * 0.072;
+  const saved = baseTco - optTco;
+  const pct = ((saved / baseTco) * 100).toFixed(1);
+
+  document.getElementById('kpiGpus').textContent = optH200 + '× H200 (+夜间借卡)';
+  document.getElementById('kpiSaved').textContent = '-$' + saved.toFixed(2) + 'M (-' + pct + '%)';
+
+  document.getElementById('tBaseGpus').textContent = baseH200 + '× H200';
+  document.getElementById('tOptGpus').textContent = optH200 + '× H200 (+夜间免费借卡)';
+  document.getElementById('tBaseTco').textContent = '$' + baseTco.toFixed(2) + 'M';
+  document.getElementById('tOptTco').textContent = '$' + optTco.toFixed(2) + 'M (省 $' + saved.toFixed(2) + 'M)';
+}
+recalc();
+</script>
+</body>
+</html>
