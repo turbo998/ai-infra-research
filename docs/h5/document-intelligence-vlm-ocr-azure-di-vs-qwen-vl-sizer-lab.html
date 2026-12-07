@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#861 / #476 H5 Lab · 企业级智能文档理解（IDP / VLM OCR）两阶段路由精算台</title>
+<style>
+  :root { --bg:#07111F; --card:#0F172A; --border:#1E293B; --text:#F8FAFC; --muted:#94A3B8; --blue:#38BDF8; --green:#10B981; --amber:#F59E0B; --red:#F43F5E; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; background:var(--bg); color:var(--text); padding:24px; line-height:1.6; }
+  .container { max-width:1200px; margin:0 auto; }
+  .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--blue); border-radius:14px; padding:24px; margin-bottom:20px; }
+  h1 { font-size:24px; margin-bottom:8px; }
+  .subtitle { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:18px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; }
+  .card h2 { font-size:17px; color:var(--blue); margin-bottom:14px; }
+  .kpi-row { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
+  .kpi { background:#111C33; border:1px solid var(--border); border-radius:10px; padding:14px; text-align:center; }
+  .kpi .val { font-size:24px; font-weight:700; color:var(--green); }
+  .kpi .lbl { font-size:12px; color:var(--muted); margin-top:4px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input[type=range], select { width:100%; padding:6px; background:#1E293B; color:var(--text); border:1px solid #334155; border-radius:6px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid var(--border); padding:8px 6px; text-align:left; }
+  th { color:var(--blue); }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>#861 / #476 H5 交互精学页：企业级智能文档理解（Azure DI / Mistral OCR vs. 两阶段 L40S+H200 VLM）精算台</h1>
+    <div class="subtitle">70% 常规页由 8×L40S 35ms 极速解析 + 30% 复杂财报局部裁剪送入 16×H200 Qwen2.5-VL-72B-FP8 · 80×H200 ($5.76M) → 24 GPUs ($1.35M)</div>
+  </div>
+
+  <div class="kpi-row">
+    <div class="kpi"><div class="val" id="kpiLat">420 ms</div><div class="lbl">单页 P99 延迟 (vs 3,400ms 全页VLM)</div></div>
+    <div class="kpi"><div class="val" id="kpiTeds">96.8%</div><div class="lbl">财报表格准确率 TEDS (vs 94.1%)</div></div>
+    <div class="kpi"><div class="val" id="kpiGpus">16 H200 + 8 L40S</div><div class="lbl">两阶段异构 GPU 池 (vs 80× H200)</div></div>
+    <div class="kpi"><div class="val" id="kpiSaved">-$4.41M (-76.6%)</div><div class="lbl">3 年累计净省 GPU TCO</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🎛️ 日均文档页数与版面复杂度滑块</h2>
+      <label>日均处理文档总页数（百万页/天）: <strong id="vPages">2.5</strong>M 页/天</label>
+      <input type="range" id="sPages" min="0.5" max="10.0" step="0.5" value="2.5" oninput="recalc()">
+
+      <label>复杂跨栏财报/印章页占比（需 72B VLM 精析）: <strong id="vComplex">30</strong>%</label>
+      <input type="range" id="sComplex" min="10" max="60" step="5" value="30" oninput="recalc()">
+    </div>
+
+    <div class="card">
+      <h2>📊 全页 VLM 反模式 vs. 两阶段异构流水线对比表</h2>
+      <table>
+        <thead><tr><th>评估维度</th><th>全页 72B VLM 硬塞基线</th><th>✅ 两阶段 L40S + H200 局部裁剪</th></tr></thead>
+        <tbody>
+          <tr><td>加权平均视觉 Token/页</td><td>4,096 tok/page</td><td id="tOptTok" style="color:#10B981;font-weight:700;">384 tok/page (-90.6%)</td></tr>
+          <tr><td>单页 P99 延迟</td><td>3,400 ms</td><td style="color:#38BDF8;font-weight:700;">420 ms (-87.6%)</td></tr>
+          <tr><td>所需 GPU 规模</td><td id="tBaseGpus">80× H200</td><td id="tOptGpus" style="color:#10B981;font-weight:700;">16× H200 + 8× L40S</td></tr>
+          <tr><td>3 年总拥有成本 (TCO)</td><td id="tBaseTco">$5.76M</td><td id="tOptTco" style="color:#10B981;font-weight:700;">$1.35M (省 $4.41M)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function recalc() {
+  const pages = parseFloat(document.getElementById('sPages').value);
+  const compPct = parseInt(document.getElementById('sComplex').value, 10);
+  document.getElementById('vPages').textContent = pages.toFixed(1);
+  document.getElementById('vComplex').textContent = compPct;
+
+  const scale = pages / 2.5;
+  const baseH200 = Math.max(8, Math.ceil((80 * scale) / 4) * 4);
+  const baseTco = baseH200 * 0.072;
+
+  const effTok = Math.round((compPct / 100.0) * 1280);
+  const optH200 = Math.max(4, Math.ceil((16 * scale * (compPct / 30.0)) / 4) * 4);
+  const optL40s = Math.max(2, Math.ceil((8 * scale) / 2) * 2);
+  const optTco = optH200 * 0.072 + optL40s * 0.025;
+  const saved = baseTco - optTco;
+  const pct = ((saved / baseTco) * 100).toFixed(1);
+
+  document.getElementById('kpiGpus').textContent = optH200 + ' H200 + ' + optL40s + ' L40S';
+  document.getElementById('kpiSaved').textContent = '-$' + saved.toFixed(2) + 'M (-' + pct + '%)';
+
+  document.getElementById('tOptTok').textContent = effTok + ' tok/page';
+  document.getElementById('tBaseGpus').textContent = baseH200 + '× H200';
+  document.getElementById('tOptGpus').textContent = optH200 + '× H200 + ' + optL40s + '× L40S';
+  document.getElementById('tBaseTco').textContent = '$' + baseTco.toFixed(2) + 'M';
+  document.getElementById('tOptTco').textContent = '$' + optTco.toFixed(2) + 'M (省 $' + saved.toFixed(2) + 'M)';
+}
+recalc();
+</script>
+</body>
+</html>
