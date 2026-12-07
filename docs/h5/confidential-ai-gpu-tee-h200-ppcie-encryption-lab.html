@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#882 / #497 H5 Lab · 企业级机密计算大模型推理（GPU TEE / H200 PPCIE）精算台</title>
+<style>
+  :root { --bg:#07111F; --card:#0F172A; --border:#1E293B; --text:#F8FAFC; --muted:#94A3B8; --blue:#38BDF8; --green:#10B981; --amber:#F59E0B; --red:#F43F5E; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; background:var(--bg); color:var(--text); padding:24px; line-height:1.6; }
+  .container { max-width:1200px; margin:0 auto; }
+  .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--blue); border-radius:14px; padding:24px; margin-bottom:20px; }
+  h1 { font-size:24px; margin-bottom:8px; }
+  .subtitle { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:18px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; }
+  .card h2 { font-size:17px; color:var(--blue); margin-bottom:14px; }
+  .kpi-row { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
+  .kpi { background:#111C33; border:1px solid var(--border); border-radius:10px; padding:14px; text-align:center; }
+  .kpi .val { font-size:24px; font-weight:700; color:var(--green); }
+  .kpi .lbl { font-size:12px; color:var(--muted); margin-top:4px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input[type=range], select { width:100%; padding:6px; background:#1E293B; color:var(--text); border:1px solid #334155; border-radius:6px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid var(--border); padding:8px 6px; text-align:left; }
+  th { color:var(--blue); }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>#882 / #497 H5 交互精学页：企业级机密计算大模型推理（GPU TEE: 朴素 Bounce 加密 vs. H200 PPCIE + CUDA Graph）精算台</h1>
+    <div class="subtitle">SEV-SNP/TDX + H200 PPCIE 多卡加密互信 + CUDA Graph 整步捕获 · 加密性能折损从 48.0% 压至 5.8% · 64×H200 ($4.61M) → 36×H200 ($2.59M)</div>
+  </div>
+
+  <div class="kpi-row">
+    <div class="kpi"><div class="val">5.8%</div><div class="lbl">TEE 机密计算吞吐损耗 (vs 48.0%)</div></div>
+    <div class="kpi"><div class="val">94.2%</div><div class="lbl">相对裸金属满血吞吐保持率</div></div>
+    <div class="kpi"><div class="val" id="kpiGpus">36× H200</div><div class="lbl">PPCIE 机密集群规模 (vs 64× H200)</div></div>
+    <div class="kpi"><div class="val" id="kpiSaved">-$2.02M (-43.8%)</div><div class="lbl">3 年累计节省 GPU TCO</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🎛️ 机密推理并发 QPS 与机密优化模式滑块</h2>
+      <label>金融/医疗强监管机密推理并发（Regulated QPS）: <strong id="vQps">300</strong> QPS</label>
+      <input type="range" id="sQps" min="50" max="900" step="50" value="300" oninput="recalc()">
+
+      <label>机密计算 GPU TEE 通信与算子下发模式:</label>
+      <select id="sMode" onchange="recalc()">
+        <option value="ppcie" selected>✅ H200 PPCIE + NVLink 硬加密 + CUDA Graph (仅 5.8% 折损)</option>
+        <option value="naive">⛔ 未开 PPCIE / Eager 逐算子 CPU Bounce 软中转 (48.0% 折损)</option>
+      </select>
+    </div>
+
+    <div class="card">
+      <h2>📊 朴素 Bounce 机密模式 vs. PPCIE + CUDA Graph 对比表</h2>
+      <table>
+        <thead><tr><th>评估维度</th><th>朴素 Bounce 机密基线</th><th>✅ H200 PPCIE + CUDA Graph</th></tr></thead>
+        <tbody>
+          <tr><td>相对裸金属有效吞吐</td><td>52.0% (-48.0% 折损)</td><td style="color:#10B981;font-weight:700;">94.2% (仅 -5.8% 折损)</td></tr>
+          <tr><td>所需 H200 总卡数</td><td id="tBaseGpus">64× H200</td><td id="tOptGpus" style="color:#38BDF8;font-weight:700;">36× H200 (省 28 卡)</td></tr>
+          <tr><td>3 年总拥有成本 (TCO)</td><td id="tBaseTco">$4.61M</td><td id="tOptTco" style="color:#10B981;font-weight:700;">$2.59M (省 $2.02M)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function recalc() {
+  const qps = parseInt(document.getElementById('sQps').value, 10);
+  const mode = document.getElementById('sMode').value;
+  document.getElementById('vQps').textContent = qps;
+
+  const scale = qps / 300.0;
+  const baseH200 = Math.max(8, Math.ceil((64 * scale) / 4) * 4);
+  const optH200 = mode === 'ppcie' ? Math.max(4, Math.ceil((36 * scale) / 4) * 4) : baseH200;
+  const baseTco = baseH200 * 0.072;
+  const optTco = optH200 * 0.072;
+  const saved = baseTco - optTco;
+  const pct = baseTco > 0 ? ((saved / baseTco) * 100).toFixed(1) : '0.0';
+
+  document.getElementById('kpiGpus').textContent = optH200 + '× H200';
+  document.getElementById('kpiSaved').textContent = '-$' + saved.toFixed(2) + 'M (-' + pct + '%)';
+
+  document.getElementById('tBaseGpus').textContent = baseH200 + '× H200';
+  document.getElementById('tOptGpus').textContent = optH200 + '× H200 (省 ' + (baseH200 - optH200) + ' 卡)';
+  document.getElementById('tBaseTco').textContent = '$' + baseTco.toFixed(2) + 'M';
+  document.getElementById('tOptTco').textContent = '$' + optTco.toFixed(2) + 'M (省 $' + saved.toFixed(2) + 'M)';
+}
+recalc();
+</script>
+</body>
+</html>
