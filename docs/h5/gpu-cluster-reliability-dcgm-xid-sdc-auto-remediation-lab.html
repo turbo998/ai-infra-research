@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#886 / #501 H5 Lab · 企业级智算集群高可靠运维（DCGM Xid/ECC + SDC 金丝雀 + 10秒自愈）精算台</title>
+<style>
+  :root { --bg:#07111F; --card:#0F172A; --border:#1E293B; --text:#F8FAFC; --muted:#94A3B8; --blue:#38BDF8; --green:#10B981; --amber:#F59E0B; --red:#F43F5E; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; background:var(--bg); color:var(--text); padding:24px; line-height:1.6; }
+  .container { max-width:1200px; margin:0 auto; }
+  .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--blue); border-radius:14px; padding:24px; margin-bottom:20px; }
+  h1 { font-size:24px; margin-bottom:8px; }
+  .subtitle { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:18px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; }
+  .card h2 { font-size:17px; color:var(--blue); margin-bottom:14px; }
+  .kpi-row { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
+  .kpi { background:#111C33; border:1px solid var(--border); border-radius:10px; padding:14px; text-align:center; }
+  .kpi .val { font-size:24px; font-weight:700; color:var(--green); }
+  .kpi .lbl { font-size:12px; color:var(--muted); margin-top:4px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input[type=range], select { width:100%; padding:6px; background:#1E293B; color:var(--text); border:1px solid #334155; border-radius:6px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid var(--border); padding:8px 6px; text-align:left; }
+  th { color:var(--blue); }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>#886 / #501 H5 交互精学页：企业级智算集群高可靠自愈（DCGM Xid 秒级摘流 + 60s Logits SDC 金丝雀 + 10s 热备唤醒）精算台</h1>
+    <div class="subtitle">MTTR 从 32 分钟 (1,920s) 压至 10.0 秒 (快 192×) + 100% 拦截静默算错 SDC · 故障冗余备卡 32×H200 ($2.30M) → 8×H200 ($0.58M)</div>
+  </div>
+
+  <div class="kpi-row">
+    <div class="kpi"><div class="val">10.0 s</div><div class="lbl">故障自愈 MTTR (vs 1,920s 人工)</div></div>
+    <div class="kpi"><div class="val">100.0%</div><div class="lbl">静默算错 SDC 金丝雀拦截率</div></div>
+    <div class="kpi"><div class="val" id="kpiGpus">8× H200</div><div class="lbl">常备故障冗余卡数 (vs 32× H200)</div></div>
+    <div class="kpi"><div class="val" id="kpiSaved">-$1.72M (-74.8%)</div><div class="lbl">3 年累计节省备卡 TCO</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🎛️ 生产集群规模与自愈恢复模式滑块</h2>
+      <label>在线生产推理集群总卡数（H200）: <strong id="vCluster">256</strong> 卡</label>
+      <input type="range" id="sCluster" min="64" max="1024" step="64" value="256" oninput="recalc()">
+
+      <label>故障探测与自愈架构模式:</label>
+      <select id="sMode" onchange="recalc()">
+        <option value="auto" selected>✅ DCGM 200ms 摘流 + 60s Logits 金丝雀 + 10s DRAM 热备唤醒</option>
+        <option value="manual">⛔ 仅 HTTP /health 探针 + 32分钟人工值班排障换卡</option>
+      </select>
+    </div>
+
+    <div class="card">
+      <h2>📊 人工值班排障 vs. 10 秒全自动自愈闭环对比表</h2>
+      <table>
+        <thead><tr><th>评估维度</th><th>32分钟人工排障基线</th><th>✅ DCGM + SDC 金丝雀 + 10s 自愈</th></tr></thead>
+        <tbody>
+          <tr><td>平均故障恢复时间 (MTTR)</td><td>1,920.0 s (32.0 min)</td><td style="color:#10B981;font-weight:700;">10.0 s (快 192×)</td></tr>
+          <tr><td>常备故障冗余备卡规模</td><td id="tBaseGpus">32× H200</td><td id="tOptGpus" style="color:#38BDF8;font-weight:700;">8× H200 (省 24 卡)</td></tr>
+          <tr><td>3 年冗余备卡总成本 (TCO)</td><td id="tBaseTco">$2.30M</td><td id="tOptTco" style="color:#10B981;font-weight:700;">$0.58M (省 $1.72M)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function recalc() {
+  const cluster = parseInt(document.getElementById('sCluster').value, 10);
+  const mode = document.getElementById('sMode').value;
+  document.getElementById('vCluster').textContent = cluster;
+
+  const scale = cluster / 256.0;
+  const baseH200 = Math.max(8, Math.round(32 * scale));
+  const optH200 = mode === 'auto' ? Math.max(2, Math.round(8 * scale)) : baseH200;
+  const baseTco = baseH200 * 0.072;
+  const optTco = optH200 * 0.072;
+  const saved = baseTco - optTco;
+  const pct = baseTco > 0 ? ((saved / baseTco) * 100).toFixed(1) : '0.0';
+
+  document.getElementById('kpiGpus').textContent = optH200 + '× H200';
+  document.getElementById('kpiSaved').textContent = '-$' + saved.toFixed(2) + 'M (-' + pct + '%)';
+
+  document.getElementById('tBaseGpus').textContent = baseH200 + '× H200';
+  document.getElementById('tOptGpus').textContent = optH200 + '× H200 (省 ' + (baseH200 - optH200) + ' 卡)';
+  document.getElementById('tBaseTco').textContent = '$' + baseTco.toFixed(2) + 'M';
+  document.getElementById('tOptTco').textContent = '$' + optTco.toFixed(2) + 'M (省 $' + saved.toFixed(2) + 'M)';
+}
+recalc();
+</script>
+</body>
+</html>
