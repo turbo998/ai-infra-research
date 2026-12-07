@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+  <title>#848 云端 PTU vs. Serverless PAYGO vs. 自建 AKS 混合削峰溢出 (Spillover) 交互精读实验室</title>
+  <style>
+    :root { --bg:#07111F; --panel:#0F1D33; --border:#1E3A5F; --cyan:#38BDF8; --green:#10B981; --amber:#F59E0B; --rose:#F43F5E; --text:#F8FAFC; --muted:#94A3B8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { background:var(--bg); color:var(--text); font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; padding:24px; line-height:1.6; }
+    .container { max-width:1260px; margin:0 auto; }
+    .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--cyan); border-radius:14px; padding:24px; margin-bottom:20px; }
+    .badge { display:inline-block; background:rgba(56,189,248,0.15); color:var(--cyan); border:1px solid var(--cyan); border-radius:999px; padding:4px 12px; font-size:12px; font-weight:700; margin-bottom:8px; }
+    h1 { font-size:23px; margin-bottom:8px; }
+    .sub { color:var(--muted); font-size:14px; }
+    .grid { display:grid; grid-template-columns:1.05fr 1.35fr; gap:20px; margin-bottom:20px; }
+    @media(max-width:960px){ .grid { grid-template-columns:1fr; } }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:20px; }
+    .card h2 { font-size:17px; color:var(--cyan); margin-bottom:14px; }
+    .control { margin-bottom:13px; }
+    .control label { display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px; }
+    .control input[type=range], .control select { width:100%; accent-color:var(--cyan); background:#091322; color:var(--text); border:1px solid var(--border); padding:6px; border-radius:6px; }
+    .kpi-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:16px; }
+    @media(max-width:680px){ .kpi-grid { grid-template-columns:1fr; } }
+    .kpi { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; }
+    .kpi .label { font-size:11.5px; color:var(--muted); }
+    .kpi .val { font-size:20px; font-weight:700; color:var(--green); margin-top:4px; }
+    .kpi .delta { font-size:11.5px; color:var(--cyan); margin-top:2px; }
+    .svg-box { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; margin-top:10px; overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+    th, td { border-bottom:1px solid var(--border); padding:9px 8px; text-align:left; }
+    th { color:var(--cyan); }
+    .nav { margin-top:16px; display:flex; gap:14px; flex-wrap:wrap; font-size:13px; }
+    .nav a { color:var(--cyan); text-decoration:none; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <span class="badge">#848 INTERACTIVE H5 LAB (#463) · CLOUD PTU VS SERVERLESS PAYGO VS SELF-HOSTED AKS HYBRID SPILLOVER SIZER</span>
+    <h1>企业级云端预留吞吐（PTU）vs. 按量 PAYGO vs. 自建 AKS 混合削峰溢出（Spillover）精算沙盘</h1>
+    <p class="sub">面向 Cloud &amp; AI Solution Architect：拖动昼夜峰均比与基荷水位线 (P60~P100)，直观演示为什么“砍掉顶部 62.5% 峰值硬件，仅需将全月 6.8% 的 Token 溢出给 PAYGO”，实现 0% 429 报错并立省 $2.63M–$3.86M。</p>
+  </div>
+
+  <div class="grid">
+    <div class="card" style="margin-bottom:0;">
+      <h2>🎛️ 业务早晚高峰流量、昼夜峰均比与基荷削峰水位线</h2>
+      <div class="control">
+        <label><span>工作日早晚最高峰流量 Peak QPS</span><strong id="qpsVal">600 QPS</strong></label>
+        <input type="range" id="qps" min="150" max="1200" step="50" value="600" />
+      </div>
+      <div class="control">
+        <label><span>常驻基荷预留比例 (Base Commitment % of Peak QPS)</span><strong id="basePctVal">37.5% 峰值高度 (P80 水位 = 24×H200)</strong></label>
+        <input type="range" id="basePct" min="25" max="100" step="2.5" value="37.5" />
+      </div>
+      <div class="control">
+        <label><span>容量采买与溢出架构模式 (FinOps Strategy)</span></label>
+        <select id="mode">
+          <option value="hybrid" selected>✅ P80 常驻底座 (24×H200 / 200 PTU) + P20 针尖溢出 PAYGO + 夜间潮汐回填</option>
+          <option value="peak100">⚠️ 100% 按最高峰买断预留 (64×H200 / 500 PTU，平峰 62% 算力空转)</option>
+          <option value="paygo100">⛔ 100% 纯按量 Serverless PAYGO (无固定折旧，但单 Token 零售价最贵)</option>
+          <option value="no_spill">⛔ 仅买基荷但未配 PAYGO 溢出 (高峰触发 38.5% HTTP 429 重试风暴!)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:0;">
+      <h2>📊 实时常驻 GPU / PTU 规模、溢出 Token 面积占比与 3 年 TCO</h2>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="label">常驻底座 GPU / 等效云 PTU</div>
+          <div class="val" id="baseGpuOut">24× H200 (200 PTU)</div>
+          <div class="delta" id="baseGpuDelta">对比 100% 峰值 64×H200 (省 -62.5% 卡)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">溢出至 PAYGO 的月度 Token 占比</div>
+          <div class="val" id="spillVolOut" style="color:var(--cyan);">仅 6.8% 总量</div>
+          <div class="delta">3 年 PAYGO 溢出账单仅 $0.25M!</div>
+        </div>
+        <div class="kpi">
+          <div class="label">早晚高峰 HTTP 429 报错率</div>
+          <div class="val" id="errOut">0.0%</div>
+          <div class="delta">APIM/Envoy 85% 水位前置无感分流</div>
+        </div>
+        <div class="kpi">
+          <div class="label">常驻底座 24h 综合算力利用率</div>
+          <div class="val" id="utilOut">91.4%</div>
+          <div class="delta">日间 82% 在线 + 夜间潮汐 Batch 回填</div>
+        </div>
+        <div class="kpi">
+          <div class="label">3 年全口径总成本 (3-Yr TCO)</div>
+          <div class="val" id="tcoOut">$1.98M</div>
+          <div class="delta" id="tcoDelta">$1.73M 底座 + $0.25M PAYGO 溢出</div>
+        </div>
+        <div class="kpi">
+          <div class="label">对比 100% 峰值预留 / 纯 PAYGO 净省</div>
+          <div class="val" id="saveOut">-$2.63M / -$3.86M</div>
+          <div class="delta">降本幅度 -57.0% 至 -66.1%</div>
+        </div>
+      </div>
+
+      <!-- Inline SVG: 24-Hour Diurnal Bimodal Curve with P80 Base & P20 Spillover Area -->
+      <div class="svg-box">
+        <svg viewBox="0 0 640 215" width="100%" height="215" font-family="'Segoe UI','PingFang SC',sans-serif">
+          <text x="12" y="20" fill="#38BDF8" font-size="13" font-weight="700">图 1：24 小时企业双峰流量曲线——为什么顶部 62.5% 的峰值高度只占全天 6.8% 的 Token 面积？</text>
+          <rect x="12" y="30" width="612" height="172" rx="8" fill="#0B1628" stroke="#1E3A5F" />
+          <line x1="50" y1="175" x2="600" y2="175" stroke="#475569" stroke-width="1.5" />
+          <line x1="50" y1="175" x2="50" y2="45" stroke="#475569" stroke-width="1.5" />
+
+          <!-- Nighttime Tidal Backfill Box (00:00-08:00 and 20:00-24:00) -->
+          <rect x="52" y="122" width="125" height="52" fill="rgba(16,185,129,0.18)" stroke="#10B981" stroke-dasharray="3,3" />
+          <text x="58" y="148" fill="#6EE7B7" font-size="9.5" font-weight="700">🌙 夜间潮汐回填 Batch</text>
+          <rect x="465" y="122" width="130" height="52" fill="rgba(16,185,129,0.18)" stroke="#10B981" stroke-dasharray="3,3" />
+          <text x="472" y="148" fill="#6EE7B7" font-size="9.5" font-weight="700">🌙 夜间蒸馏/Judge 回填</text>
+
+          <!-- Diurnal Bimodal Curve -->
+          <path d="M 52 166 C 120 165, 175 160, 215 118 C 235 52, 255 52, 275 118 C 295 135, 315 135, 335 118 C 355 48, 375 48, 395 118 C 435 155, 510 165, 595 166" fill="rgba(56,189,248,0.22)" stroke="#38BDF8" stroke-width="2.5" />
+
+          <!-- P80 Horizontal Cut Line -->
+          <line id="cutLine" x1="50" y1="120" x2="600" y2="120" stroke="#F59E0B" stroke-width="2" stroke-dasharray="5,3" />
+          <text x="200" y="75" fill="#FBBF24" font-size="10.5" font-weight="700">⚡ 顶部针尖溢出 PAYGO (仅 6.8% Token 量 = $0.25M)</text>
+          <text x="195" y="162" fill="#38BDF8" font-size="11" font-weight="700">✅ 底部 93.2% 稳态面积由 24×H200 / 200 PTU 承接 ($1.73M)</text>
+          <text x="235" y="194" fill="#94A3B8" font-size="10.5">00:00 ···· 08:00 ···· 10:30 (早高峰) ···· 15:00 (午高峰) ···· 21:00 ···· 24:00</text>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>📐 四种企业算力与 Token 采买策略 3 年 TCO 对照表</h2>
+    <table>
+      <thead>
+        <tr><th>采买模式</th><th>常驻 GPU / PTU</th><th>高峰 429 报错率</th><th>24h 算力利用率</th><th>3 年总成本 (TCO)</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>⛔ 100% 纯 Serverless PAYGO</td><td>0 (全按量零售)</td><td>0.0%</td><td>N/A</td><td>$5.84M</td></tr>
+        <tr><td>⚠️ 仅按均值采买 (无溢出)</td><td>24× H200 (200 PTU)</td><td>38.5% (业务瘫痪!)</td><td>78.0%</td><td>$1.73M (不可用)</td></tr>
+        <tr><td>⚠️ 100% 按最高峰买断预留</td><td>64× H200 (500 PTU)</td><td>0.0%</td><td>38.0% (62% 闲置)</td><td>$4.61M</td></tr>
+        <tr><td><strong>✅ P80 基荷 + P20 PAYGO 溢出</strong></td><td><strong>24× H200 (200 PTU)</strong></td><td><strong>0.0% (主动水位分流)</strong></td><td><strong>91.4% (含夜间潮汐)</strong></td><td><strong>$1.98M (净省 -$2.63M~$3.86M)</strong></td></tr>
+      </tbody>
+    </table>
+    <div class="nav">
+      <a href="../components/enterprise-cloud-ptu-paygo-spillover-aks-hybrid-burst-finops-sizer-faq.md">📘 中文深度 FAQ 指南</a>
+      <a href="../components/enterprise-cloud-ptu-paygo-spillover-aks-hybrid-burst-finops-sizer-faq.en.md">📗 English FAQ Guide</a>
+      <a href="../reports/enterprise-cloud-ptu-paygo-spillover-aks-hybrid-burst-finops-sizer.html">🧮 独立 HTML Sizer</a>
+      <a href="../reports/enterprise-cloud-ptu-paygo-spillover-aks-hybrid-burst-finops-sizer-cards.html">📊 7-Card 测评简报</a>
+      <a href="index.html">🏠 返回 H5 精学馆首页</a>
+    </div>
+  </div>
+</div>
+
+<script>
+  function update() {
+    const qps = parseFloat(document.getElementById('qps').value);
+    const basePct = parseFloat(document.getElementById('basePct').value);
+    const mode = document.getElementById('mode').value;
+
+    document.getElementById('qpsVal').textContent = qps + ' QPS';
+    document.getElementById('basePctVal').textContent = basePct.toFixed(1) + '% 峰值高度';
+
+    const scale = qps / 600.0;
+    const peakGpus = Math.round(64 * scale);
+    const peakTco = peakGpus * 0.072;
+    const purePaygoTco = 5.84 * scale;
+
+    let baseGpus = Math.max(4, Math.round(peakGpus * (basePct / 100.0)));
+    let basePtu = Math.round(500 * scale * (basePct / 100.0));
+    const spillVolPct = Math.max(0, Math.pow((100 - basePct) / 100.0, 2.6) * 23.0);
+    let burstCost = purePaygoTco * (spillVolPct / 100.0) * 0.63;
+    let totalTco = baseGpus * 0.072 + burstCost;
+    let errTxt = '0.0%';
+    let utilTxt = Math.min(96.0, +(38.0 / (basePct / 100.0) * 0.9).toFixed(1)) + '%';
+
+    if (mode === 'peak100') {
+      baseGpus = peakGpus;
+      basePtu = Math.round(500 * scale);
+      totalTco = peakTco;
+      utilTxt = '38.0% (夜间空转)';
+    } else if (mode === 'paygo100') {
+      baseGpus = 0;
+      basePtu = 0;
+      totalTco = purePaygoTco;
+      utilTxt = '按量计费';
+    } else if (mode === 'no_spill') {
+      totalTco = baseGpus * 0.072;
+      errTxt = '38.5% (429 违约!)';
+    }
+
+    const saveVsPeak = Math.max(0, peakTco - totalTco);
+    const saveVsPaygo = Math.max(0, purePaygoTco - totalTco);
+
+    document.getElementById('baseGpuOut').textContent = baseGpus + '× H200 (' + basePtu + ' PTU)';
+    document.getElementById('spillVolOut').textContent = '仅 ' + (mode === 'peak100' ? '0.0' : (mode === 'paygo100' ? '100.0' : spillVolPct.toFixed(1))) + '% 总量';
+    document.getElementById('errOut').textContent = errTxt;
+    document.getElementById('utilOut').textContent = utilTxt;
+    document.getElementById('tcoOut').textContent = '$' + totalTco.toFixed(2) + 'M';
+    document.getElementById('saveOut').textContent = '-$' + saveVsPeak.toFixed(2) + 'M / -$' + saveVsPaygo.toFixed(2) + 'M';
+
+    const lineY = Math.round(170 - (basePct / 100.0) * 122);
+    document.getElementById('cutLine').setAttribute('y1', lineY);
+    document.getElementById('cutLine').setAttribute('y2', lineY);
+  }
+
+  ['qps','basePct','mode'].forEach(id => document.getElementById(id).addEventListener('input', update));
+  update();
+</script>
+</body>
+</html>
