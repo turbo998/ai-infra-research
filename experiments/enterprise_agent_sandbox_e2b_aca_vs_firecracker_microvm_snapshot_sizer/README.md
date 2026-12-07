@@ -1,0 +1,4 @@
+# Experiment #872: Enterprise AI Agent Code & Browser Sandbox (`Azure Container Apps Dynamic Sessions / E2B` vs. `Firecracker MicroVM CoW Snapshot Pool`) Sizer
+
+Reproduces the quantitative metrics for Guide `#872` (`enterprise-agent-sandbox-e2b-aca-vs-firecracker-microvm-snapshot-sizer-faq.md`):
+- **Cold VM Boot + Stalled GPU KV Hold (`48× H200`) vs. `Firecracker MicroVM` `120ms` CoW Snapshot Restore (`16× H200`)**: Booting cold isolated VMs + importing Python/Pandas/Playwright takes `12,500ms` (`12.5s`), inflating Little's Law active LLM sessions and tying up `48× H200` (`$3.46M` 3-year GPU TCO) while consuming `2,048 MB` RAM per sandbox. By restoring pre-warmed **`Firecracker MicroVM` memory snapshots via `userfaultfd` Copy-on-Write (`120ms` cold-start, `104×` faster, and `360 MB` unique dirty RAM per sandbox, `-82.4%`)**, LLM agent GPU fleet drops from `48× H200` (`$3.46M`) to **`16× H200` (`$1.15M`, saving `$2.31M / -66.7%`)**.
