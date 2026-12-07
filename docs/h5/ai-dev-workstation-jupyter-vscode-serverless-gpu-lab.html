@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#884 / #499 H5 Lab · 企业级 AI 研发云工作站（Jupyter/VSCode 占卡治理与 Serverless GPU）精算台</title>
+<style>
+  :root { --bg:#07111F; --card:#0F172A; --border:#1E293B; --text:#F8FAFC; --muted:#94A3B8; --blue:#38BDF8; --green:#10B981; --amber:#F59E0B; --red:#F43F5E; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; background:var(--bg); color:var(--text); padding:24px; line-height:1.6; }
+  .container { max-width:1200px; margin:0 auto; }
+  .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--blue); border-radius:14px; padding:24px; margin-bottom:20px; }
+  h1 { font-size:24px; margin-bottom:8px; }
+  .subtitle { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:18px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; }
+  .card h2 { font-size:17px; color:var(--blue); margin-bottom:14px; }
+  .kpi-row { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
+  .kpi { background:#111C33; border:1px solid var(--border); border-radius:10px; padding:14px; text-align:center; }
+  .kpi .val { font-size:24px; font-weight:700; color:var(--green); }
+  .kpi .lbl { font-size:12px; color:var(--muted); margin-top:4px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input[type=range], select { width:100%; padding:6px; background:#1E293B; color:var(--text); border:1px solid #334155; border-radius:6px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid var(--border); padding:8px 6px; text-align:left; }
+  th { color:var(--blue); }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>#884 / #499 H5 交互精学页：企业级 AI 研发工作站治理（每人独占整张 H200 vs. CPU IDE + 函数级 Serverless GPU）精算台</h1>
+    <div class="subtitle">无状态 CPU IDE 容器 (0 GPU) + 8×L40S HAMi 调试切片 + 12×H200 按秒函数派发 · SM 利用率 6.8%→78.4% · 80×H200 ($5.76M) → 20 GPUs ($1.06M)</div>
+  </div>
+
+  <div class="kpi-row">
+    <div class="kpi"><div class="val">78.4%</div><div class="lbl">开发池平均 SM 利用率 (vs 6.8% 占卡)</div></div>
+    <div class="kpi"><div class="val">24/7 永不掉线</div><div class="lbl">工程师 CPU IDE 会话存活体验</div></div>
+    <div class="kpi"><div class="val" id="kpiGpus">12 H200 + 8 L40S</div><div class="lbl">研发共享 GPU 池 (vs 80× H200)</div></div>
+    <div class="kpi"><div class="val" id="kpiSaved">-$4.70M (-81.6%)</div><div class="lbl">3 年累计节省研发 GPU TCO</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🎛️ 同时在线 IDE 会话数与实际算子运行占空比滑块</h2>
+      <label>同时打开的 VS Code / Jupyter 会话数: <strong id="vIde">80</strong> 个（总研发 200 人）</label>
+      <input type="range" id="sIde" min="20" max="200" step="20" value="80" oninput="recalc()">
+
+      <label>工程师在 IDE 中实际执行 GPU 算子的时间占比: <strong id="vDuty">6.8</strong>%</label>
+      <input type="range" id="sDuty" min="4.0" max="20.0" step="1.4" value="6.8" oninput="recalc()">
+    </div>
+
+    <div class="card">
+      <h2>📊 一人一卡绑定 Pod vs. CPU IDE + Serverless GPU 对比表</h2>
+      <table>
+        <thead><tr><th>评估维度</th><th>一人一卡绑定 Pod 基线</th><th>✅ CPU IDE + 8×L40S + 12×H200</th></tr></thead>
+        <tbody>
+          <tr><td>平均 GPU SM 算力利用率</td><td id="tBaseUtil">6.8%</td><td style="color:#10B981;font-weight:700;">78.4% (按秒派发 + 60s 释放)</td></tr>
+          <tr><td>研发池总 GPU 规模</td><td id="tBaseGpus">80× H200</td><td id="tOptGpus" style="color:#38BDF8;font-weight:700;">12× H200 + 8× L40S</td></tr>
+          <tr><td>3 年总拥有成本 (TCO)</td><td id="tBaseTco">$5.76M</td><td id="tOptTco" style="color:#10B981;font-weight:700;">$1.06M (省 $4.70M)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function recalc() {
+  const ide = parseInt(document.getElementById('sIde').value, 10);
+  const duty = parseFloat(document.getElementById('sDuty').value);
+  document.getElementById('vIde').textContent = ide;
+  document.getElementById('vDuty').textContent = duty.toFixed(1);
+
+  const scaleI = ide / 80.0;
+  const scaleD = duty / 6.8;
+  const baseH200 = ide;
+  const baseTco = baseH200 * 0.072;
+
+  const optH200 = Math.max(4, Math.ceil((12 * scaleI * scaleD) / 4) * 4);
+  const optL40s = Math.max(2, Math.ceil((8 * scaleI) / 2) * 2);
+  const optTco = optH200 * 0.072 + optL40s * 0.025;
+  const saved = baseTco - optTco;
+  const pct = ((saved / baseTco) * 100).toFixed(1);
+
+  document.getElementById('kpiGpus').textContent = optH200 + ' H200 + ' + optL40s + ' L40S';
+  document.getElementById('kpiSaved').textContent = '-$' + saved.toFixed(2) + 'M (-' + pct + '%)';
+
+  document.getElementById('tBaseUtil').textContent = duty.toFixed(1) + '%';
+  document.getElementById('tBaseGpus').textContent = baseH200 + '× H200';
+  document.getElementById('tOptGpus').textContent = optH200 + '× H200 + ' + optL40s + '× L40S';
+  document.getElementById('tBaseTco').textContent = '$' + baseTco.toFixed(2) + 'M';
+  document.getElementById('tOptTco').textContent = '$' + optTco.toFixed(2) + 'M (省 $' + saved.toFixed(2) + 'M)';
+}
+recalc();
+</script>
+</body>
+</html>
