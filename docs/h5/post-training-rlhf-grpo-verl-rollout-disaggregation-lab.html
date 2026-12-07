@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>#874 / #489 H5 Lab · 企业级大模型后训练（GRPO RLVR: veRL / OpenRLHF / slime 训推解耦）精算台</title>
+<style>
+  :root { --bg:#07111F; --card:#0F172A; --border:#1E293B; --text:#F8FAFC; --muted:#94A3B8; --blue:#38BDF8; --green:#10B981; --amber:#F59E0B; --red:#F43F5E; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; background:var(--bg); color:var(--text); padding:24px; line-height:1.6; }
+  .container { max-width:1200px; margin:0 auto; }
+  .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--blue); border-radius:14px; padding:24px; margin-bottom:20px; }
+  h1 { font-size:24px; margin-bottom:8px; }
+  .subtitle { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:18px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; }
+  .card h2 { font-size:17px; color:var(--blue); margin-bottom:14px; }
+  .kpi-row { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:20px; }
+  .kpi { background:#111C33; border:1px solid var(--border); border-radius:10px; padding:14px; text-align:center; }
+  .kpi .val { font-size:24px; font-weight:700; color:var(--green); }
+  .kpi .lbl { font-size:12px; color:var(--muted); margin-top:4px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input[type=range], select { width:100%; padding:6px; background:#1E293B; color:var(--text); border:1px solid #334155; border-radius:6px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid var(--border); padding:8px 6px; text-align:left; }
+  th { color:var(--blue); }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>#874 / #489 H5 交互精学页：企业级后训练与 GRPO 强化学习（veRL / OpenRLHF / slime 训推解耦）精算台</h1>
+    <div class="subtitle">vLLM FP8 Rollout (G=8 共享 Prefix 提速 4.2×) + 异步 Partial Rollout 消除 58.5% 长尾空转气泡 · 64×H200 ($4.61M) → 32×H200 ($2.30M)</div>
+  </div>
+
+  <div class="kpi-row">
+    <div class="kpi"><div class="val">6.2%</div><div class="lbl">长尾采样空转气泡 (vs 58.5% 同步等待)</div></div>
+    <div class="kpi"><div class="val">58.6%</div><div class="lbl">全集群有效 MFU (vs 22.4% 基线)</div></div>
+    <div class="kpi"><div class="val" id="kpiGpus">32× H200 (16推+16训)</div><div class="lbl">后训练集群规模 (vs 64× H200)</div></div>
+    <div class="kpi"><div class="val" id="kpiSaved">-$2.31M (-50.0%)</div><div class="lbl">3 年累计节省 GPU TCO</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>🎛️ 后训练基线规模与 GRPO 组采样数 G 滑块</h2>
+      <label>未优化同步后训练基线卡数（H200）: <strong id="vBase">64</strong> 卡</label>
+      <input type="range" id="sBase" min="16" max="256" step="16" value="64" oninput="recalc()">
+
+      <label>GRPO 每题组采样条数（Group Size G）: <strong id="vGroup">8</strong> 条</label>
+      <input type="range" id="sGroup" min="4" max="16" step="4" value="8" oninput="recalc()">
+    </div>
+
+    <div class="card">
+      <h2>📊 FSDP 同步生成基线 vs. veRL / slime 训推解耦对比表</h2>
+      <table>
+        <thead><tr><th>评估维度</th><th>FSDP 同步生成基线</th><th>✅ veRL / slime (vLLM FP8 + Async)</th></tr></thead>
+        <tbody>
+          <tr><td>长尾 CoT 等待空转气泡</td><td>58.5%</td><td style="color:#10B981;font-weight:700;">6.2% (异步 Partial Rollout)</td></tr>
+          <tr><td>Rollout 生成加速比</td><td>1.0× (无 Prefix 共享)</td><td id="tOptSpeed" style="color:#38BDF8;font-weight:700;">4.2× (G=8 Prefix 共享 + FP8)</td></tr>
+          <tr><td>所需 H200 规模</td><td id="tBaseGpus">64× H200</td><td id="tOptGpus" style="color:#10B981;font-weight:700;">32× H200 (省 32 卡)</td></tr>
+          <tr><td>3 年总拥有成本 (TCO)</td><td id="tBaseTco">$4.61M</td><td id="tOptTco" style="color:#10B981;font-weight:700;">$2.30M (省 $2.31M)</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+function recalc() {
+  const baseGpus = parseInt(document.getElementById('sBase').value, 10);
+  const g = parseInt(document.getElementById('sGroup').value, 10);
+  document.getElementById('vBase').textContent = baseGpus;
+  document.getElementById('vGroup').textContent = g;
+
+  const optGpus = Math.max(8, Math.round(baseGpus * 0.5));
+  const half = optGpus / 2;
+  const baseTco = baseGpus * 0.072;
+  const optTco = optGpus * 0.072;
+  const saved = baseTco - optTco;
+  const speedup = (3.4 + (g / 8.0) * 0.8).toFixed(1);
+
+  document.getElementById('kpiGpus').textContent = optGpus + '× H200 (' + half + '推+' + half + '训)';
+  document.getElementById('kpiSaved').textContent = '-$' + saved.toFixed(2) + 'M (-50.0%)';
+
+  document.getElementById('tOptSpeed').textContent = speedup + '× (G=' + g + ' Prefix 共享 + FP8)';
+  document.getElementById('tBaseGpus').textContent = baseGpus + '× H200';
+  document.getElementById('tOptGpus').textContent = optGpus + '× H200 (省 ' + (baseGpus - optGpus) + ' 卡)';
+  document.getElementById('tBaseTco').textContent = '$' + baseTco.toFixed(2) + 'M';
+  document.getElementById('tOptTco').textContent = '$' + optTco.toFixed(2) + 'M (省 $' + saved.toFixed(2) + 'M)';
+}
+recalc();
+</script>
+</body>
+</html>
