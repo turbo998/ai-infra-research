@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+  <title>#837 PD 分离 vs 混部 Chunked Prefill、跨机 KV RDMA 带宽手算与四大推理栈交互精读实验室</title>
+  <style>
+    :root { --bg:#07111F; --panel:#0F1D33; --border:#1E3A5F; --cyan:#38BDF8; --green:#10B981; --amber:#F59E0B; --rose:#F43F5E; --purple:#A855F7; --text:#F8FAFC; --muted:#94A3B8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { background:var(--bg); color:var(--text); font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; padding:24px; line-height:1.6; }
+    .container { max-width:1260px; margin:0 auto; }
+    .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--cyan); border-radius:14px; padding:24px; margin-bottom:20px; }
+    .badge { display:inline-block; background:rgba(56,189,248,0.15); color:var(--cyan); border:1px solid var(--cyan); border-radius:999px; padding:4px 12px; font-size:12px; font-weight:700; margin-bottom:8px; }
+    h1 { font-size:23px; margin-bottom:8px; }
+    .sub { color:var(--muted); font-size:14px; }
+    .grid { display:grid; grid-template-columns:1.05fr 1.35fr; gap:20px; margin-bottom:20px; }
+    @media(max-width:960px){ .grid { grid-template-columns:1fr; } }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:20px; }
+    .card h2 { font-size:17px; color:var(--cyan); margin-bottom:14px; }
+    .control { margin-bottom:13px; }
+    .control label { display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px; }
+    .control input[type=range], .control select { width:100%; accent-color:var(--cyan); background:#091322; color:var(--text); border:1px solid var(--border); padding:6px; border-radius:6px; }
+    .kpi-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:16px; }
+    @media(max-width:680px){ .kpi-grid { grid-template-columns:1fr; } }
+    .kpi { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; }
+    .kpi .label { font-size:11.5px; color:var(--muted); }
+    .kpi .val { font-size:20px; font-weight:700; color:var(--green); margin-top:4px; }
+    .kpi .delta { font-size:11.5px; color:var(--cyan); margin-top:2px; }
+    .svg-box { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; margin-top:10px; overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+    th, td { border-bottom:1px solid var(--border); padding:9px 8px; text-align:left; }
+    th { color:var(--cyan); }
+    .nav { margin-top:16px; display:flex; gap:14px; flex-wrap:wrap; font-size:13px; }
+    .nav a { color:var(--cyan); text-decoration:none; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <span class="badge">#837 INTERACTIVE H5 LAB (#452) · PD DISAGGREGATION, KV RDMA BANDWIDTH &amp; 4-STACK WORKBENCH</span>
+    <h1>企业级 PD 分离（Prefill-Decode Disaggregation）vs. 共池混部、跨节点 KV RDMA 带宽手算与四大推理栈沙盘</h1>
+    <p class="sub">面向 Cloud &amp; AI Solution Architect：拖动滑块实时对比共池混部 (Chunked Prefill) 与弹性 PD 分离 (NVIDIA Dynamo / Mooncake / SGLang / vLLM V1) 的 P99 ITL、跨机 KV 传输带宽、xPyD 动态配比与 3 年 TCO。</p>
+  </div>
+
+  <div class="grid">
+    <div class="card" style="margin-bottom:0;">
+      <h2>🎛️ 流量上下文、Prefix 命中率、KV 架构与 RDMA 网络参数</h2>
+      <div class="control">
+        <label><span>峰值并发请求率 Peak QPS (Queries/sec)</span><strong id="qpsVal">600 QPS</strong></label>
+        <input type="range" id="qps" min="100" max="1200" step="50" value="600" />
+      </div>
+      <div class="control">
+        <label><span>输入上下文长度 S_in (Input Tokens)</span><strong id="sinVal">16,384 Tokens (16K)</strong></label>
+        <input type="range" id="sin" min="1024" max="65536" step="1024" value="16384" />
+      </div>
+      <div class="control">
+        <label><span>输出生成长度 S_out (Output Tokens)</span><strong id="soutVal">512 Tokens</strong></label>
+        <input type="range" id="sout" min="128" max="4096" step="128" value="512" />
+      </div>
+      <div class="control">
+        <label><span>全局 Radix Prefix Cache 命中率 (%)</span><strong id="hitVal">84%</strong></label>
+        <input type="range" id="hit" min="0" max="95" step="2" value="84" />
+      </div>
+      <div class="control">
+        <label><span>模型注意力 KV 格式与传输机制 (KV &amp; RDMA Mode)</span></label>
+        <select id="mode">
+          <option value="target" selected>✅ 弹性 PD 分离 + MLA FP8 (35.14 KB/tok) + 逐层流水 GPUDirect RDMA</option>
+          <option value="gqa_pipe">📘 弹性 PD 分离 + GQA-8 FP8 (163.84 KB/tok) + 逐层流水 RDMA</option>
+          <option value="stop_copy">⚠️ 朴素 PD 分离 + 未缓存 GQA-8 + 整块 Stop-and-Copy 阻塞拷贝</option>
+          <option value="colocated">⛔ 共池混部 (Colocated Continuous Batching + 2K Chunked Prefill)</option>
+        </select>
+      </div>
+      <div class="control">
+        <label><span>单节点跨机网络带宽 (RDMA / TCP Fabric Bandwidth)</span></label>
+        <select id="net">
+          <option value="45" selected>400Gbps RoCEv2 / InfiniBand NDR (单卡有效 45 GB/s GPUDirect RDMA)</option>
+          <option value="90">800Gbps XDR / Dual-Rail 400G (单卡有效 90 GB/s GPUDirect RDMA)</option>
+          <option value="22">200Gbps RoCEv2 (单卡有效 22 GB/s RDMA)</option>
+          <option value="2.5">⛔ 25Gbps 传统云主机 TCP (2.5 GB/s 无 RDMA — 严禁开启跨机 PD 分离!)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:0;">
+      <h2>📊 实时 PD 配比 (`xPyD`)、跨机 KV 传输带宽与 Goodput 评测结论</h2>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="label">跨节点 KV 传输总带宽 (BW_KV)</div>
+          <div class="val" id="bwKvOut">55.3 GB/s</div>
+          <div class="delta" id="bwKvDelta">对比未缓存全量 1,500 GB/s (-96.3%)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">单请求暴露 KV 交接延迟</div>
+          <div class="val" id="handoffOut">0.45 ms</div>
+          <div class="delta" id="handoffDelta">逐层流水隐藏 99.84% (对比整块 285ms)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">流式尾延迟 P99 TTFT / P99 ITL</div>
+          <div class="val" id="latOut">265ms / 12.4ms</div>
+          <div class="delta" id="latDelta">ITL 比共池混部 64.5ms 快 5.20×</div>
+        </div>
+        <div class="kpi">
+          <div class="label">SLA 达标有效吞吐率 (Goodput)</div>
+          <div class="val" id="goodputOut">99.5%</div>
+          <div class="delta" id="goodputDelta">对比共池混部 31.4% (跃升 3.17×)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">最优弹性 P : Flex : D 实例配比</div>
+          <div class="val" id="ratioOut" style="color:var(--cyan);">12P + 4Flex + 16D</div>
+          <div class="delta" id="ratioDelta">共 32× H200 (对比混部 88×, 省 -63.6%)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">3 年集群 TCO 与架构选型建议</div>
+          <div class="val" id="tcoOut">$2.30M (-$4.03M)</div>
+          <div class="delta" id="verdictOut">✅ 强烈推荐 Dynamo/Mooncake PD 分离</div>
+        </div>
+      </div>
+
+      <!-- Inline SVG: Colocated Interference vs Layer-Pipelined RDMA PD Timeline -->
+      <div class="svg-box">
+        <svg viewBox="0 0 640 240" width="100%" height="240" font-family="'Segoe UI','PingFang SC',sans-serif">
+          <text x="12" y="22" fill="#38BDF8" font-size="13.5" font-weight="700">图 1：共池混部 Decode 卡顿机理 vs. 逐层流水 GPUDirect RDMA PD 分离时序对比</text>
+
+          <!-- Timeline A: Colocated -->
+          <text x="12" y="50" fill="#FDA4AF" font-size="12" font-weight="700">A. 共池混部 (Colocated + Chunked Prefill)：长 Prefill 块周期性阻塞同卡在途 Decode 步</text>
+          <rect x="12" y="58" width="45" height="24" fill="#10B981" rx="3"/><text x="18" y="74" fill="#062E22" font-size="10.5" font-weight="700">D1 12ms</text>
+          <rect x="61" y="58" width="175" height="24" fill="#F43F5E" rx="3"/><text x="74" y="74" fill="#FFF" font-size="11" font-weight="700">⛔ 插入 2K Prefill Chunk (耗时 64.5ms!)</text>
+          <rect x="240" y="58" width="45" height="24" fill="#10B981" rx="3"/><text x="246" y="74" fill="#062E22" font-size="10.5" font-weight="700">D2 被卡!</text>
+          <rect x="289" y="58" width="175" height="24" fill="#F43F5E" rx="3"/><text x="302" y="74" fill="#FFF" font-size="11" font-weight="700">⛔ 插入下一个 Prefill Chunk (64.5ms!)</text>
+          <rect x="468" y="58" width="45" height="24" fill="#10B981" rx="3"/><text x="474" y="74" fill="#062E22" font-size="10.5" font-weight="700">D3 被卡!</text>
+          <text x="522" y="74" fill="#FDA4AF" font-size="11.5" font-weight="700">P99 ITL=64.5ms</text>
+
+          <!-- Timeline B: Disaggregated Layer-Pipelined -->
+          <text x="12" y="108" fill="#6EE7B7" font-size="12" font-weight="700">B. 逐层流水 PD 分离 (Dynamo/Mooncake)：算第 l+1 层同时异步 RDMA 传第 l 层 KV，Decode 零打断</text>
+          <rect x="12" y="116" width="85" height="18" fill="#38BDF8" rx="3"/><text x="18" y="129" fill="#07111F" font-size="10" font-weight="700">Prefill L1..20</text>
+          <rect x="100" y="116" width="85" height="18" fill="#38BDF8" rx="3"/><text x="106" y="129" fill="#07111F" font-size="10" font-weight="700">Prefill L21..40</text>
+          <rect x="188" y="116" width="85" height="18" fill="#38BDF8" rx="3"/><text x="194" y="129" fill="#07111F" font-size="10" font-weight="700">Prefill L41..61</text>
+          <!-- Overlapped RDMA pipe -->
+          <rect x="45" y="138" width="85" height="15" fill="#F59E0B" rx="3"/><text x="52" y="149" fill="#07111F" font-size="9.5" font-weight="700">RDMA L1..20</text>
+          <rect x="133" y="138" width="85" height="15" fill="#F59E0B" rx="3"/><text x="140" y="149" fill="#07111F" font-size="9.5" font-weight="700">RDMA L21..40</text>
+          <rect x="221" y="138" width="60" height="15" fill="#F59E0B" rx="3"/><text x="225" y="149" fill="#07111F" font-size="9.5" font-weight="700">暴露 0.45ms</text>
+          <!-- Pure Decode Pool -->
+          <rect x="286" y="116" width="225" height="37" fill="#064E3B" stroke="#10B981" rx="4"/>
+          <text x="298" y="139" fill="#6EE7B7" font-size="11.5" font-weight="700">Decode 独立池连续高速吐词：12.4ms · 12.4ms · 12.4ms (零毛刺!)</text>
+          <text x="520" y="139" fill="#6EE7B7" font-size="11.5" font-weight="700">Goodput 99.5%</text>
+
+          <!-- Dynamic xPyD Pool Allocation Bar -->
+          <text x="12" y="182" fill="#94A3B8" font-size="12" id="poolBarTitle">弹性 P : Flex : D 物理节点配比条 (共 32× H200 vs 混部 88× H200)</text>
+          <rect id="barP" x="12" y="192" width="230" height="22" fill="#38BDF8" rx="4" />
+          <rect id="barFlex" x="242" y="192" width="76" height="22" fill="#F59E0B" />
+          <rect id="barD" x="318" y="192" width="306" height="22" fill="#10B981" rx="4" />
+          <text x="14" y="230" fill="#38BDF8" font-size="11.5" id="legP">■ Prefill 专用池: 12× H200</text>
+          <text x="215" y="230" fill="#FBBF24" font-size="11.5" id="legFlex">■ 零重启双模 Flex: 4× H200</text>
+          <text x="430" y="230" fill="#34D399" font-size="11.5" id="legD">■ Decode 专用池: 16× H200</text>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>📐 四大开源/企业级 PD 分离推理栈横评与选型矩阵</h2>
+    <table>
+      <thead>
+        <tr><th>推理框架 / 调度栈</th><th>跨机 KV 传输引擎</th><th>核心架构优势</th><th>SA 首选落地场景</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>NVIDIA Dynamo (NIXL)</strong></td><td>NIXL 统一零拷贝抽象 (NVLink/IBGDA/RoCE/GDS)</td><td>内置 Planner 动态调节 xPyD 配比 + 全局 KV 感知路由</td><td><strong>H200 / B200 / GB200 NVL72 企业级智算工厂</strong></td></tr>
+        <tr><td><strong>Mooncake (KVCache Pool)</strong></td><td>多网卡聚合 RDMA Write + 分布式 DDR5/NVMe KV 池</td><td>聚集群内闲置主机内存构建 PB 级跨会话共享 KV 缓存池</td><td><strong>16K–1M 超长上下文文档库、多轮共享前缀 RAG</strong></td></tr>
+        <tr><td><strong>SGLang (Radix + PD)</strong></td><td>RadixAttention 前缀树 + 逐层流水 Mooncake/NIXL</td><td>原生 Radix 前缀命中最高 + DeepEP 双微批乒乓重叠</td><td><strong>DeepSeek-V3/R1 671B MoE 与低延迟多轮 Agent</strong></td></tr>
+        <tr><td><strong>vLLM V1 (LMCache)</strong></td><td>KVConnector 插件对接 LMCache / NIXL / Mooncake</td><td>支持 100+ 模型架构与多厂商异构硬件，K8s 生态最成熟</td><td><strong>企业多模型通用 MaaS 底座与异构 GPU 共池</strong></td></tr>
+      </tbody>
+    </table>
+    <div class="nav">
+      <a href="../components/enterprise-pd-disaggregation-kv-cache-rdma-dynamo-mooncake-vllm-sglang-sizer-faq.md">📘 中文深度 FAQ 指南</a>
+      <a href="../components/enterprise-pd-disaggregation-kv-cache-rdma-dynamo-mooncake-vllm-sglang-sizer-faq.en.md">📗 English FAQ Guide</a>
+      <a href="../reports/enterprise-pd-disaggregation-kv-cache-rdma-dynamo-mooncake-vllm-sglang-sizer.html">🧮 独立 HTML Sizer</a>
+      <a href="../reports/enterprise-pd-disaggregation-kv-cache-rdma-dynamo-mooncake-vllm-sglang-sizer-cards.html">📊 7-Card 测评简报</a>
+      <a href="index.html">🏠 返回 H5 精学馆首页</a>
+    </div>
+  </div>
+</div>
+
+<script>
+  function update() {
+    const qps = parseFloat(document.getElementById('qps').value);
+    const sin = parseFloat(document.getElementById('sin').value);
+    const sout = parseFloat(document.getElementById('sout').value);
+    const hit = parseFloat(document.getElementById('hit').value) / 100.0;
+    const mode = document.getElementById('mode').value;
+    const net = parseFloat(document.getElementById('net').value);
+
+    document.getElementById('qpsVal').textContent = qps + ' QPS';
+    document.getElementById('sinVal').textContent = sin.toLocaleString() + ' Tokens (' + Math.round(sin / 1024) + 'K)';
+    document.getElementById('soutVal').textContent = sout.toLocaleString() + ' Tokens';
+    document.getElementById('hitVal').textContent = Math.round(hit * 100) + '%';
+
+    const rawGqaBw = (qps * sin * 163.84) / (1024 * 1024);
+    const kvKb = (mode === 'target') ? 35.14 : 163.84;
+    const effHit = (mode === 'stop_copy') ? 0.0 : hit;
+    const bwKv = (mode === 'colocated') ? 0.0 : (qps * (1 - effHit) * sin * kvKb) / (1024 * 1024);
+    const perReqMb = ((1 - effHit) * sin * kvKb) / 1024.0;
+    const fullCopyMs = (perReqMb / 1024.0 / (net * 0.18)) * 1000.0;
+    const exposedMs = (mode === 'colocated') ? 0.0 : ((mode === 'stop_copy') ? fullCopyMs : Math.max(0.25, fullCopyMs / 61.0 * 0.45));
+
+    const scale = qps / 600.0;
+    const pScale = (sin / 16384.0) * ((1 - effHit) / 0.16);
+    const dScale = (sout / 512.0);
+
+    let pGpus = Math.max(4, Math.round(12 * scale * Math.max(0.35, pScale * 0.7 + 0.3)));
+    let flexGpus = Math.max(2, Math.round(4 * scale));
+    let dGpus = Math.max(4, Math.round(16 * scale * Math.max(0.4, dScale * 0.75 + 0.25)));
+    let totGpus = pGpus + flexGpus + dGpus;
+    const baseColocatedGpus = Math.max(totGpus + 8, Math.round(88 * scale * (0.5 + 0.5 * (sin / 16384.0))));
+
+    let ttftMs = Math.round(265 * (sin / 16384.0) * Math.max(0.4, (1 - effHit) / 0.16) + exposedMs);
+    let itlMs = 12.4;
+    let goodput = '99.5%';
+
+    if (mode === 'colocated') {
+      totGpus = baseColocatedGpus;
+      ttftMs = Math.round(1420 * (sin / 16384.0));
+      itlMs = Math.min(120, +(14.0 + 50.5 * (sin / 16384.0)).toFixed(1));
+      goodput = sin >= 4096 ? '31.4% (ITL 违约)' : '94.2%';
+    } else if (mode === 'stop_copy') {
+      totGpus = Math.round(48 * scale);
+      itlMs = 13.2;
+      goodput = '88.2%';
+    } else if (net < 10) {
+      ttftMs += 680;
+      goodput = '42.0% (TCP 网卡瓶颈!)';
+    }
+
+    const tcoM = totGpus * 0.072;
+    const baseTcoM = baseColocatedGpus * 0.072;
+    const savedM = Math.max(0, baseTcoM - tcoM);
+
+    document.getElementById('bwKvOut').textContent = bwKv.toFixed(1) + ' GB/s';
+    document.getElementById('bwKvDelta').textContent = '对比未缓存 GQA-8 ' + rawGqaBw.toFixed(0) + ' GB/s (-' + Math.max(0, (1 - bwKv / Math.max(1, rawGqaBw)) * 100).toFixed(1) + '%)';
+    document.getElementById('handoffOut').textContent = exposedMs.toFixed(2) + ' ms';
+    document.getElementById('handoffDelta').textContent = mode === 'stop_copy' ? '整块阻塞拷贝拖慢 TTFT' : '逐层异步 RDMA 隐藏 99.8% 耗时';
+    document.getElementById('latOut').textContent = ttftMs + 'ms / ' + itlMs + 'ms';
+    document.getElementById('goodputOut').textContent = goodput;
+    document.getElementById('ratioOut').textContent = mode === 'colocated' ? (totGpus + '× 共池混部') : (pGpus + 'P + ' + flexGpus + 'Flex + ' + dGpus + 'D');
+    document.getElementById('ratioDelta').textContent = '共 ' + totGpus + '× H200 (对比混部 ' + baseColocatedGpus + '×)';
+    document.getElementById('tcoOut').textContent = '$' + tcoM.toFixed(2) + 'M (-$' + savedM.toFixed(2) + 'M)';
+
+    let verdict = '✅ 强烈推荐 Dynamo/Mooncake PD 分离';
+    if (net < 10) verdict = '⛔ 无 RDMA 严禁跨机 PD 分离 (请保持混部)';
+    else if (sin <= 2048 || totGpus <= 12) verdict = '⚖️ 短输入/小规模：共池 + Chunked Prefill 即可';
+    document.getElementById('verdictOut').textContent = verdict;
+
+    // Update P / Flex / D bar (total width 612)
+    const sumPFD = pGpus + flexGpus + dGpus;
+    const wP = Math.max(60, Math.round((pGpus / sumPFD) * 612));
+    const wF = Math.max(50, Math.round((flexGpus / sumPFD) * 612));
+    const wD = Math.max(60, 612 - wP - wF);
+    document.getElementById('barP').setAttribute('x', 12);
+    document.getElementById('barP').setAttribute('width', wP);
+    document.getElementById('barFlex').setAttribute('x', 12 + wP);
+    document.getElementById('barFlex').setAttribute('width', wF);
+    document.getElementById('barD').setAttribute('x', 12 + wP + wF);
+    document.getElementById('barD').setAttribute('width', wD);
+
+    document.getElementById('legP').textContent = '■ Prefill 池: ' + pGpus + '× H200';
+    document.getElementById('legFlex').textContent = '■ 双模 Flex: ' + flexGpus + '× H200';
+    document.getElementById('legD').textContent = '■ Decode 池: ' + dGpus + '× H200';
+  }
+
+  ['qps','sin','sout','hit','mode','net'].forEach(id => document.getElementById(id).addEventListener('input', update));
+  update();
+</script>
+</body>
+</html>

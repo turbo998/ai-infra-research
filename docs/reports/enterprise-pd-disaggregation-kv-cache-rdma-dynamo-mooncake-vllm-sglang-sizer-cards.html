@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';" />
+  <title>#837 7-Card Visual Report: Enterprise PD Disaggregation &amp; KV RDMA Bandwidth Sizer</title>
+  <style>
+    body { background:#060D1A; color:#F8FAFC; font-family:'Segoe UI',sans-serif; padding:24px; }
+    .deck { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:20px; max-width:1400px; margin:0 auto; }
+    .card { aspect-ratio:4/5; background:#0F172A; border:1px solid #1E3A5F; border-radius:14px; padding:20px; display:flex; flex-direction:column; justify-content:space-between; }
+    .meta { font-size:11px; color:#38BDF8; font-weight:700; letter-spacing:0.5px; }
+    h2 { font-size:17px; margin:8px 0; line-height:1.35; }
+    p, td, th { font-size:12px; color:#CBD5E1; }
+    table { width:100%; border-collapse:collapse; margin-top:6px; }
+    th, td { border-bottom:1px solid #1E293B; padding:5px 4px; text-align:left; }
+    .code { background:#020617; padding:10px; border-radius:8px; font-family:monospace; font-size:11px; color:#6EE7B7; }
+    .bar { height:12px; background:#1E293B; border-radius:6px; overflow:hidden; margin:4px 0 8px; }
+    .fill { height:100%; background:#3B82F6; }
+    .foot { font-size:11px; color:#94A3B8; border-top:1px solid #1E293B; padding-top:8px; }
+  </style>
+</head>
+<body>
+<div class="deck">
+  <div class="card">
+    <div>
+      <div class="meta">1 / 7 · HANDS-ON · PD DISAGGREGATION &amp; KV RDMA (#837)</div>
+      <h2>Elastic 12P+4Flex+16D PD Split Cuts P99 ITL 5.20× (12.4ms) &amp; Saves $4.03M</h2>
+      <p>Decouples compute-bound 16K Prefill from HBM-bandwidth-bound Decode with 0.45ms layer-pipelined GPUDirect RDMA.</p>
+    </div>
+    <div class="code">P99 ITL: 64.5ms (Colocated) -> 12.4ms (5.20x faster)<br/>KV Traffic: 1,500 -> 55.3 GB/s (-96.3%)<br/>Fleet: 88 -> 32x H200 (-63.6%, -$4.03M)</div>
+    <div class="foot">Provenance: analytical_model (experiments/enterprise_pd_disaggregation_kv_cache_rdma_dynamo_mooncake_vllm_sglang_sizer/results.json)</div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">2 / 7 · SCENARIO: 600 QPS LONG-CONTEXT RAG (16K IN / 512 OUT)</div>
+      <h2>84% Radix Prefix Hit + MLA FP8 Slashes Cross-Node KV Bandwidth by 96.3%</h2>
+      <p>score · 99.5% SLA Goodput · Action: Act automatically</p>
+      <div>SLA Goodput Compliance (99.5%)<div class="bar"><div class="fill" style="width:99.5%"></div></div></div>
+      <div>KV RDMA Bandwidth Reduction (96.3%)<div class="bar"><div class="fill" style="width:96.3%"></div></div></div>
+      <div>GPU Fleet Reduction (63.6%)<div class="bar"><div class="fill" style="width:63.6%"></div></div></div>
+    </div>
+    <div class="foot">4× Flex GPUs switch between Prefill and Decode roles in 50ms without weight reload.</div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">3 / 7 · WHAT I TESTED · COLOCATED VS PD DISAGGREGATED</div>
+      <h2>Colocated Chunked Prefill Suffers 64.5ms ITL Spikes Under 16K Prompts</h2>
+      <table>
+        <tr><th>SCENARIO</th><th>TASK</th><th>MODEL ANSWER</th><th>ACTION</th></tr>
+        <tr><td>Colocated+Chunk</td><td>16K RAG Peak</td><td>64.5ms ITL / 31.4% ✕</td><td>Reject</td></tr>
+        <tr><td>Stop-and-Copy PD</td><td>Uncached GQA8</td><td>1,500 GB/s / 285ms ✕</td><td>Reject</td></tr>
+        <tr><td>Pipelined PD+MLA</td><td>12P+4Flex+16D</td><td>12.4ms ITL / 32 GPUs ✓</td><td>Deploy</td></tr>
+      </table>
+    </div>
+    <div class="foot">Layer-wise RDMA overlaps 60 of 61 layers with Prefill compute.</div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">4 / 7 · UNDER THE HOOD · LAYER-PIPELINED GPUDIRECT RDMA</div>
+      <h2>Streaming Layer l KV Over NIXL/Mooncake While Computing Layer l+1</h2>
+      <div class="code">BW_KV = QPS * (1 - h_prefix) * S_in * KV_byte/tok<br/>      = 600 * 0.16 * 16384 * 35.14 KB = 55.3 GB/s<br/>for l in range(61):<br/>  async_rdma_write(kv_layer[l], dst_decode_hbm)<br/>  compute_prefill_layer(l + 1)</div>
+      <div class="code">↓ Exposed handoff shrinks from 285ms to 0.45ms (99.84% hidden)</div>
+    </div>
+    <div class="foot">Requires 100G–400G RoCEv2 or InfiniBand with GPUDirect RDMA enabled.</div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">5 / 7 · ROBUSTNESS CHECK · DAYTIME RAG VS NIGHTTIME COT SHIFT</div>
+      <h2>25% Flex Workers Absorb Workload Ratio Inversion Without Over-Provisioning</h2>
+      <table>
+        <tr><th>WORKLOAD</th><th>STATIC 1:1 PD</th><th>FLEX 12P+4F+16D</th><th>GAIN</th></tr>
+        <tr><td>Day 16K RAG</td><td>44× H200</td><td>32× H200 (16P:16D)</td><td>-27.3% GPUs</td></tr>
+        <tr><td>Night 4K CoT</td><td>44× H200</td><td>32× H200 (12P:20D)</td><td>-27.3% GPUs</td></tr>
+        <tr><td>SLA Goodput</td><td>31.4% (Coloc)</td><td>99.5%</td><td>+68.1 pts</td></tr>
+      </table>
+    </div>
+    <div class="foot">Zero-restart role flipping reuses resident model weights in HBM.</div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">6 / 7 · LATENCY &amp; FLEET · PD DISAGGREGATION VS COLOCATED</div>
+      <h2>5.20× Lower P99 ITL (12.4ms vs 64.5ms) &amp; 63.6% Fewer H200 GPUs</h2>
+      <div>Serving Fleet: 32 vs 88× H200<div class="bar"><div class="fill" style="width:36.4%"></div></div></div>
+      <div>P99 ITL Latency: 12.4ms vs 64.5ms<div class="bar"><div class="fill" style="width:19.2%"></div></div></div>
+      <div>P99 TTFT Latency: 265ms vs 1,420ms<div class="bar"><div class="fill" style="width:18.7%"></div></div></div>
+    </div>
+    <div class="foot">Primary (#3B82F6): Elastic PD Disaggregation vs Colocated Baseline.</div>
+  </div>
+
+  <div class="card">
+    <div>
+      <div class="meta">7 / 7 · MY TAKE · GOOD FIT VS NOT FOR</div>
+      <h2>Golden Standard for ≥16-GPU Clusters Serving ≥4K-Token RAG &amp; Agent Workloads</h2>
+      <p>✅ <strong>Good fit</strong>: ≥16 GPUs with 100G–400G RDMA serving long-context RAG, Coding Agents, and strict TTFT+ITL SLAs via Dynamo, Mooncake, or SGLang.</p>
+      <p>⛔ <strong>Not for</strong>: ≤8-GPU clusters, short prompts (&lt;2K), or TCP-only cloud VMs without RDMA.</p>
+    </div>
+    <div class="foot">Readiness: Production-grade · 32× H200 ($2.30M vs $6.34M, -$4.03M saved).</div>
+  </div>
+</div>
+</body>
+</html>
