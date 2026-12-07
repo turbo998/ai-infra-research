@@ -1,0 +1,5 @@
+# Experiment #841: Enterprise LLM SLA Metrics (TTFT/TPOT/ITL/E2EL/Goodput), P99 Tail-Jitter RCA & Effective Cost Sizer
+
+Reproduces the quantitative metrics for Guide `#841` (`enterprise-llm-sla-metrics-ttft-tpot-itl-e2el-goodput-tail-jitter-sizer-faq.md`):
+- **Request-Mean `TPOT` vs. Token-Interval `P99 ITL` Diagnostics (`500 QPS`)**: Shows why a healthy-looking `12.5ms` P50 TPOT masks **`82.0ms` P99 ITL freezes** caused by piggybacked Prefill chunks (`+48ms`), Python GIL/GC stalls (`+18ms`), and HBM KV preemption (`+320ms`), dragging SLA Goodput down to `54.0%` (`$0.068/1M` effective cost on `80× H200`).
+- **Four-Layer Tail-Jitter Hardening**: Combines PD disaggregation, Rust multi-process async detokenization (`vLLM V1 / SGLang` zero-GIL loop), `85%` HBM KV watermark reservation (`0` preemption), and SLA deadline early-shedding to compress `P99 ITL` **`6.12×` (`82.0 → 13.4ms`)**, lift Goodput to **`99.6%` (`$0.024/1M`)**, and shrink the fleet from `80× H200` (`$5.76M`) to **`32× H200` (`$2.30M`, saving `$3.46M / -60.0%`)**.

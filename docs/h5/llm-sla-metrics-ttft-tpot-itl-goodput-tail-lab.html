@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+  <title>#841 大模型评估指标 (TTFT/TPOT/ITL/E2EL/Goodput) 与 P99 长尾抖动诊断交互实验室</title>
+  <style>
+    :root { --bg:#07111F; --panel:#0F1D33; --border:#1E3A5F; --cyan:#38BDF8; --green:#10B981; --amber:#F59E0B; --rose:#F43F5E; --text:#F8FAFC; --muted:#94A3B8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { background:var(--bg); color:var(--text); font-family:'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; padding:24px; line-height:1.6; }
+    .container { max-width:1260px; margin:0 auto; }
+    .header { background:linear-gradient(135deg,#0F172A,#1E293B); border:1px solid var(--cyan); border-radius:14px; padding:24px; margin-bottom:20px; }
+    .badge { display:inline-block; background:rgba(56,189,248,0.15); color:var(--cyan); border:1px solid var(--cyan); border-radius:999px; padding:4px 12px; font-size:12px; font-weight:700; margin-bottom:8px; }
+    h1 { font-size:23px; margin-bottom:8px; }
+    .sub { color:var(--muted); font-size:14px; }
+    .grid { display:grid; grid-template-columns:1.05fr 1.35fr; gap:20px; margin-bottom:20px; }
+    @media(max-width:960px){ .grid { grid-template-columns:1fr; } }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:20px; }
+    .card h2 { font-size:17px; color:var(--cyan); margin-bottom:14px; }
+    .control { margin-bottom:13px; }
+    .control label { display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px; }
+    .control input[type=range], .control select { width:100%; accent-color:var(--cyan); background:#091322; color:var(--text); border:1px solid var(--border); padding:6px; border-radius:6px; }
+    .kpi-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:16px; }
+    @media(max-width:680px){ .kpi-grid { grid-template-columns:1fr; } }
+    .kpi { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; }
+    .kpi .label { font-size:11.5px; color:var(--muted); }
+    .kpi .val { font-size:20px; font-weight:700; color:var(--green); margin-top:4px; }
+    .kpi .delta { font-size:11.5px; color:var(--cyan); margin-top:2px; }
+    .svg-box { background:#091322; border:1px solid var(--border); border-radius:10px; padding:12px; margin-top:10px; overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; font-size:13px; margin-top:10px; }
+    th, td { border-bottom:1px solid var(--border); padding:9px 8px; text-align:left; }
+    th { color:var(--cyan); }
+    .nav { margin-top:16px; display:flex; gap:14px; flex-wrap:wrap; font-size:13px; }
+    .nav a { color:var(--cyan); text-decoration:none; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <span class="badge">#841 INTERACTIVE H5 LAB (#456) · TTFT / TPOT / ITL / E2EL / GOODPUT &amp; P99 TAIL-JITTER RCA WORKBENCH</span>
+    <h1>企业级大模型核心评估指标（TTFT / TPOT / ITL / E2EL / Goodput）与 P99 长尾毛刺根因诊断沙盘</h1>
+    <p class="sub">面向 Cloud &amp; AI Solution Architect：直观演示为什么“单请求均值 TPOT = 12.5ms”会掩盖“逐词 P99 ITL = 82.0ms”的严重流式卡顿，实时推演四大长尾毛刺治理对 Goodput 与真实单百万有效 Token 成本的影响。</p>
+  </div>
+
+  <div class="grid">
+    <div class="card" style="margin-bottom:0;">
+      <h2>🎛️ 业务流量、输出长度与四层长尾毛刺治理开关</h2>
+      <div class="control">
+        <label><span>峰值并发请求率 Peak QPS</span><strong id="qpsVal">500 QPS</strong></label>
+        <input type="range" id="qps" min="100" max="1000" step="50" value="500" />
+      </div>
+      <div class="control">
+        <label><span>平均输出 Token 长度 S_out (决定 E2EL 与均值平摊效应)</span><strong id="soutVal">512 Tokens</strong></label>
+        <input type="range" id="sout" min="64" max="2048" step="64" value="512" />
+      </div>
+      <div class="control">
+        <label><span>流式步间延迟 SLA 门禁 (P99 ITL Target)</span><strong id="slaVal">≤ 15.0 ms</strong></label>
+        <input type="range" id="sla" min="8" max="30" step="1" value="15" />
+      </div>
+      <div class="control">
+        <label><span>P99 长尾抖动根因治理模式 (Tail-Jitter Mitigation Stack)</span></label>
+        <select id="mode">
+          <option value="hardened" selected>✅ 四层全开：PD分离 + 零GIL异步Rust分词 + 85% HBM零抢占 + 超时早停</option>
+          <option value="no_pd">⚠️ 未开 PD 分离 (同卡混跑长 Prefill 造成 +48ms 周期性 ITL 锯齿)</option>
+          <option value="gil_gc">⚠️ 单进程同步 Python GIL/GC (造成 +18ms 随机调度停顿)</option>
+          <option value="untuned">⛔ 传统未调优池 (含 +320ms HBM KV 驱逐重算 + Prefill 穿插 + GIL 停顿)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:0;">
+      <h2>📊 实时请求均值 TPOT vs. 逐词 P99 ITL、Goodput 与有效 Token 成本</h2>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="label">请求级均值 TPOT (P50 / P99)</div>
+          <div class="val" id="tpotOut">10.8 / 12.2 ms</div>
+          <div class="delta" id="tpotDelta">单次卡顿被 511 个词平摊后看似正常</div>
+        </div>
+        <div class="kpi">
+          <div class="label">真实逐词步间延迟 (P99 ITL)</div>
+          <div class="val" id="itlOut" style="color:var(--cyan);">13.4 ms</div>
+          <div class="delta" id="itlDelta">对比未调优 82.0ms (压缩 6.12×，零卡壳!)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">首字 P99 TTFT 与端到端 E2EL</div>
+          <div class="val" id="e2elOut">245ms / 6.48s</div>
+          <div class="delta" id="e2elDelta">E2EL = TTFT + (S_out - 1) × TPOT</div>
+        </div>
+        <div class="kpi">
+          <div class="label">SLA 达标有效吞吐率 (Goodput)</div>
+          <div class="val" id="goodputOut">99.6%</div>
+          <div class="delta" id="goodputDelta">对比未调优池 54.0% (+45.6 pts)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">真实每百万达标 Token 成本</div>
+          <div class="val" id="costOut">$0.024 / 1M</div>
+          <div class="delta" id="costDelta">Raw_Cost / Goodput% (对比基线 $0.068)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">承载 500 QPS 所需 GPU 与 3年 TCO</div>
+          <div class="val" id="gpuOut">32× H200 ($2.30M)</div>
+          <div class="delta" id="gpuDelta">对比粗放基线 80× ($5.76M，省 -$3.46M)</div>
+        </div>
+      </div>
+
+      <!-- Inline SVG: Token-by-Token ITL Spike Trace vs Smooth Hardened Trace -->
+      <div class="svg-box">
+        <svg viewBox="0 0 640 220" width="100%" height="220" font-family="'Segoe UI','PingFang SC',sans-serif">
+          <text x="12" y="20" fill="#38BDF8" font-size="13" font-weight="700">图 1：为什么均值 TPOT 骗人？单条请求内部逐 Token 步间延迟 (ITL_k) 实时波形图</text>
+          <rect x="12" y="30" width="612" height="175" rx="8" fill="#0B1628" stroke="#1E3A5F" />
+          <line x1="50" y1="175" x2="600" y2="175" stroke="#475569" stroke-width="1.5" />
+          <line x1="50" y1="175" x2="50" y2="45" stroke="#475569" stroke-width="1.5" />
+
+          <!-- SLA 15ms Threshold Line -->
+          <line x1="50" y1="145" x2="600" y2="145" stroke="#F59E0B" stroke-dasharray="4,3" />
+          <text x="455" y="140" fill="#FBBF24" font-size="10.5" font-weight="700">SLA 红线: P99 ITL ≤ 15.0 ms</text>
+
+          <!-- Untuned Spiky Trace (Red) -->
+          <polyline points="55,155 110,154 130,85 150,155 240,154 260,118 280,155 390,154 410,48 430,155 585,154" fill="none" stroke="#F43F5E" stroke-width="2" />
+          <text x="95" y="78" fill="#FDA4AF" font-size="10" font-weight="700">+48ms Prefill 穿插</text>
+          <text x="225" y="110" fill="#FDA4AF" font-size="10" font-weight="700">+18ms Python GIL</text>
+          <text x="355" y="44" fill="#FDA4AF" font-size="10" font-weight="700">⛔ +320ms KV 抢占重算 (P99 ITL=82ms!)</text>
+
+          <!-- Hardened Smooth Trace (Green) -->
+          <polyline points="55,158 180,157 320,158 460,157 585,158" fill="none" stroke="#10B981" stroke-width="3" />
+          <text x="65" y="170" fill="#6EE7B7" font-size="10.5" font-weight="700">✅ 四层长尾治理后：全程稳定在 10.8~13.4ms (0 抢占、0 GIL 阻塞、99.6% Goodput)</text>
+          <text x="240" y="196" fill="#94A3B8" font-size="11">生成 Token 序号 k = 1, 2, ..., S_out (512) →</text>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>📐 四大 P99 长尾毛刺根因与工程根治对照矩阵</h2>
+    <table>
+      <thead>
+        <tr><th>长尾毛刺来源</th><th>对 P99 ITL / TTFT 的破坏量级</th><th>监控诊断指标</th><th>生产级根治方案</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><strong>1. HBM KV 满载同步抢占重算</strong></td><td>单次毛刺 <strong>+280~450 ms</strong></td><td><code>vllm:num_preemptions_total &gt; 0</code></td><td><strong>锁死 85% HBM 准入水线 + Host DDR5 异步换出</strong></td></tr>
+        <tr><td><strong>2. 同卡长 Prompt Prefill 穿插</strong></td><td>周期性锯齿 <strong>+40~65 ms</strong></td><td>Decode 批次伴随 Prefill Chunk</td><td><strong>开启 Dynamo / Mooncake / SGLang 物理 PD 分离</strong></td></tr>
+        <tr><td><strong>3. 主进程 Python GIL / GC 停顿</strong></td><td>随机毛刺 <strong>+15~25 ms</strong></td><td>CPU 主线程饱和、GPU 空闲间隙</td><td><strong>升级 vLLM V1 / SGLang 多进程零 GIL + Rust 异步分词</strong></td></tr>
+        <tr><td><strong>4. 客户端断连废流继续空跑</strong></td><td>白耗 <strong>12%~18%</strong> 集群算力</td><td>客户端取消率 vs 后端完成词数</td><td><strong>网关透传 HTTP/2 RST_STREAM 立即释放 KV 块</strong></td></tr>
+      </tbody>
+    </table>
+    <div class="nav">
+      <a href="../components/enterprise-llm-sla-metrics-ttft-tpot-itl-e2el-goodput-tail-jitter-sizer-faq.md">📘 中文深度 FAQ 指南</a>
+      <a href="../components/enterprise-llm-sla-metrics-ttft-tpot-itl-e2el-goodput-tail-jitter-sizer-faq.en.md">📗 English FAQ Guide</a>
+      <a href="../reports/enterprise-llm-sla-metrics-ttft-tpot-itl-e2el-goodput-tail-jitter-sizer.html">🧮 独立 HTML Sizer</a>
+      <a href="../reports/enterprise-llm-sla-metrics-ttft-tpot-itl-e2el-goodput-tail-jitter-sizer-cards.html">📊 7-Card 测评简报</a>
+      <a href="index.html">🏠 返回 H5 精学馆首页</a>
+    </div>
+  </div>
+</div>
+
+<script>
+  function update() {
+    const qps = parseFloat(document.getElementById('qps').value);
+    const sout = parseInt(document.getElementById('sout').value, 10);
+    const sla = parseFloat(document.getElementById('sla').value);
+    const mode = document.getElementById('mode').value;
+
+    document.getElementById('qpsVal').textContent = qps + ' QPS';
+    document.getElementById('soutVal').textContent = sout + ' Tokens';
+    document.getElementById('slaVal').textContent = '≤ ' + sla.toFixed(1) + ' ms';
+
+    let p50Tpot = 10.8;
+    let p99ReqTpot = 12.2;
+    let p99Itl = 13.4;
+    let ttftMs = 245;
+    let goodput = 99.6;
+    let gpus = Math.round(32 * (qps / 500.0));
+
+    if (mode === 'no_pd') {
+      p50Tpot = 11.8;
+      p99ReqTpot = +(11.8 + 48.0 / Math.max(20, sout * 0.15)).toFixed(1);
+      p99Itl = 58.5;
+      ttftMs = 680;
+      goodput = sla >= 60 ? 92.0 : 64.5;
+      gpus = Math.round(56 * (qps / 500.0));
+    } else if (mode === 'gil_gc') {
+      p50Tpot = 11.4;
+      p99ReqTpot = 14.1;
+      p99Itl = 29.8;
+      ttftMs = 310;
+      goodput = sla >= 30 ? 95.0 : 78.4;
+      gpus = Math.round(44 * (qps / 500.0));
+    } else if (mode === 'untuned') {
+      p50Tpot = 12.5;
+      p99ReqTpot = +(12.5 + 368.0 / Math.max(30, sout * 0.1)).toFixed(1);
+      p99Itl = 82.0;
+      ttftMs = 1350;
+      goodput = 54.0;
+      gpus = Math.round(80 * (qps / 500.0));
+    } else {
+      if (sla < 13.4) goodput = Math.max(70, +(99.6 - (13.4 - sla) * 4.5).toFixed(1));
+    }
+
+    const e2elSec = (ttftMs + (sout - 1) * p50Tpot) / 1000.0;
+    const effCost = (0.0239 / (goodput / 100.0)) * (gpus / (32 * (qps / 500.0)));
+    const baseGpus = Math.round(80 * (qps / 500.0));
+    const curTco = gpus * 0.072;
+    const saved = Math.max(0, baseGpus * 0.072 - curTco);
+
+    document.getElementById('tpotOut').textContent = p50Tpot.toFixed(1) + ' / ' + p99ReqTpot.toFixed(1) + ' ms';
+    document.getElementById('itlOut').textContent = p99Itl.toFixed(1) + ' ms';
+    document.getElementById('e2elOut').textContent = ttftMs + 'ms / ' + e2elSec.toFixed(2) + 's';
+    document.getElementById('goodputOut').textContent = goodput.toFixed(1) + '%';
+    document.getElementById('costOut').textContent = '$' + effCost.toFixed(3) + ' / 1M';
+    document.getElementById('gpuOut').textContent = gpus + '× H200 ($' + curTco.toFixed(2) + 'M)';
+    document.getElementById('gpuDelta').textContent = '对比未调优 ' + baseGpus + '× (省 -$' + saved.toFixed(2) + 'M)';
+  }
+
+  ['qps','sout','sla','mode'].forEach(id => document.getElementById(id).addEventListener('input', update));
+  update();
+</script>
+</body>
+</html>
