@@ -1,8 +1,8 @@
 # 云与 AI 基础设施解决方案架构师（SA）实战选型知识库 (`ai-infra-research`)
 
-> **Language / 语言**: **简体中文** | [English](./README.en.md) · [全部 890 篇双语总目录](./docs/full-catalog-zh.md) · [🎓 AI Infra 全景精学馆 H5 (`docs/h5/index.html`)](./docs/h5/index.html) · [📚 6 册推理与智算网络 H5 Academy](./docs/h5-academy/index.html) · [🔥 7合1全景精学中心 H5](./docs/h5/ai-infra-learning-hub.html) · [L0–L9 全栈分层地图](./docs/stack-map.md) · [SA 能力进阶路线](./docs/learning/roadmap.md) · [交互式容量与 TCO 工作台](./docs/reports/ai-infra-architect-workbench.html)
+> **Language / 语言**: **简体中文** | [English](./README.en.md) · [全部 891 篇双语总目录](./docs/full-catalog-zh.md) · [🎓 AI Infra 全景精学馆 H5 (`docs/h5/index.html`)](./docs/h5/index.html) · [📚 6 册推理与智算网络 H5 Academy](./docs/h5-academy/index.html) · [🔥 7合1全景精学中心 H5](./docs/h5/ai-infra-learning-hub.html) · [L0–L9 全栈分层地图](./docs/stack-map.md) · [SA 能力进阶路线](./docs/learning/roadmap.md) · [交互式容量与 TCO 工作台](./docs/reports/ai-infra-architect-workbench.html)
 
-面向 **Cloud & AI Infrastructure Solution Architect（云与 AI 基础设施解决方案架构师）** 的中英双语架构选型、容量规划与 TCO 决策知识库。仓库摒弃脱离业务的晦涩低层源码碎片与跨学科算例，聚焦架构师在企业智算中心建设、公有云/混合云选型与大模型生产落地中最常面对的 **8 大核心架构决策域**，提供 **890 篇双语深度选型指南（`#001–#888` + 2 篇旗舰架构报告）、1767 套自包含交互式容量计算器（Sizer）与 7-Card 4:5 视觉评测报告、503 套交互式 H5 精读页（`docs/h5/` & `docs/h5-academy/`），以及 895 套可一键复核的 Python 定量模型**。
+面向 **Cloud & AI Infrastructure Solution Architect（云与 AI 基础设施解决方案架构师）** 的中英双语架构选型、容量规划与 TCO 决策知识库。仓库摒弃脱离业务的晦涩低层源码碎片与跨学科算例，聚焦架构师在企业智算中心建设、公有云/混合云选型与大模型生产落地中最常面对的 **8 大核心架构决策域**，提供 **891 篇双语深度选型指南（`#001–#889` + 2 篇旗舰架构报告）、1767 套自包含交互式容量计算器（Sizer）与 7-Card 4:5 视觉评测报告、504 套交互式 H5 精读页（`docs/h5/` & `docs/h5-academy/`），以及 895 套可一键复核的 Python 定量模型**。
 
 ---
 
@@ -100,6 +100,7 @@ flowchart TB
 |---|---|---|---|
 | 新集群交付验收、训练慢节点（Straggler）与静默数值损坏（SDC）治理 | 单根劣化光模块或单卡隐性降频即可把千卡有效 MFU 拉低 20%–40%，传统主机 CPU/Ping 监控完全盲区 | 建立 **Day-0 三级压测门禁（单卡热稳态 + 机内 NVLink + 跨机同 Rail 两两 RDMA 矩阵）**，生产实时接入 **DCGM Xid/Row-Remap + OpenTelemetry Token 级追踪** | [Day-0 压测验收](./docs/components/ai-cluster-burn-in-acceptance-dcgm-nccl-validation-selection-faq.md) · [慢节点与灰故障](./docs/components/ai-cluster-gpu-straggler-grey-failure-telemetry-mitigation-selection-faq.md) · [GPU 可观测与 FinOps](./docs/components/enterprise-gpu-observability-dcgm-otel-genai-finops-governance-selection-faq.md) |
 | 企业大模型成本测算（API 按量 PAYGO vs 预置吞吐 PTU vs 自建 GPU）与高密液冷规划 | 初期盲目买卡自建易因低利用率导致单 Token 成本倒挂；高密机柜超过风冷极限会导致 GPU 热降频与机房母线跳闸 | 日均利用率 `<25%` 选 **Serverless PAYGO + Batch**；稳态高并发标准模型用 **PTU（吃满前缀缓存折扣）+ 波峰溢出 PAYGO**；持续高负载或私有大模型再上 **自建/专属训推共池**。单柜 **`>45 kW` 切换冷板液冷（DLC）** | [PAYGO vs PTU vs 自建](./docs/components/cloud-llm-deployment-paygo-ptu-self-hosted-aks-kaito-tco-selection-faq.md) · [液冷与供电选型](./docs/components/ai-datacenter-cooling-power-selection-faq.md) · [GPU 硬件 SKU TCO](./docs/components/ai-gpu-hardware-sku-h100-h200-b200-gb200-mi325x-tco-selection-faq.md) |
+| Neocloud 算力聚合控制面、GPU 流动性市场与商业尽调（以 **Hyperbolic.ai** 为例） | 轻资产多云控制面（`Forge`）+ 二级算力转售避免了重资产买卡债务，但面临毛转售 vs. 净佣金质量验证、大客户跳单与千卡 IB 物理隔离限制 | 突发推理扩容、AI Agent 自动化算力与闲置卡变现适合接入；千卡级同步预训练仍选 **Tier-1 IB Neocloud/公有云**；尽调必核查 **Gross vs. Net 毛利率、Top-20 NDR 与 CFTC 实物交割进展** | [中文深度研报](./docs/components/hyperbolic-ai-compute-liquidity-forge-economics-outlook-faq.md) · [EN Deep-Dive](./docs/components/hyperbolic-ai-compute-liquidity-forge-economics-outlook-faq.en.md) · [交互式营收沙盘 H5](./docs/h5/hyperbolic-ai-compute-liquidity-economics-lab.html) |
 
 ### 3.8 企业 AI 网关、多智能体编排与重点行业方案（AI Platform, Agents & Verticals）
 
