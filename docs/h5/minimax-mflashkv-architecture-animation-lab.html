@@ -1,0 +1,1762 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>MiniMax MFlashKV — 工作原理交互动画与架构精读实验室 | Architecture &amp; Animation Lab</title>
+<style>
+  :root {
+    --bg: #070d1a;
+    --bg2: #0d1628;
+    --surface: #111c33;
+    --surface-hi: #182744;
+    --border: rgba(148, 163, 184, 0.18);
+    --border-hi: rgba(56, 189, 248, 0.45);
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --cyan: #38bdf8;
+    --emerald: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+    --violet: #a78bfa;
+    --blue: #60a5fa;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    font-family: var(--sans);
+    background: radial-gradient(circle at 12% 0%, rgba(56,189,248,0.12), transparent 40%),
+                radial-gradient(circle at 88% 8%, rgba(52,211,153,0.09), transparent 36%),
+                var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    min-height: 100vh;
+  }
+  a { color: var(--cyan); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  /* Sticky Top Navigation */
+  .topbar {
+    position: sticky; top: 0; z-index: 40;
+    backdrop-filter: blur(12px);
+    background: rgba(7, 13, 26, 0.88);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar-inner {
+    max-width: 1240px; margin: 0 auto; padding: 12px 20px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; letter-spacing: 0.2px; }
+  .brand-badge {
+    background: linear-gradient(135deg, #0284c7, #10b981);
+    color: #fff; font-family: var(--mono); font-size: 11px; padding: 3px 8px; border-radius: 999px; font-weight: 700;
+  }
+  .nav-links { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 13px; }
+  .nav-links a { color: var(--muted); transition: color .15s; }
+  .nav-links a:hover { color: var(--cyan); text-decoration: none; }
+  .lang-btn {
+    border: 1px solid var(--border-hi); background: rgba(56,189,248,0.12); color: #e0f2fe;
+    padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer;
+    font-family: var(--mono); transition: all .15s;
+  }
+  .lang-btn:hover { background: rgba(56,189,248,0.24); }
+
+  .container { max-width: 1240px; margin: 0 auto; padding: 26px 20px 64px; }
+
+  /* Hero */
+  .hero {
+    background: linear-gradient(135deg, rgba(17,28,51,0.95), rgba(13,22,40,0.92));
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 28px 28px 24px;
+    margin-bottom: 24px;
+    position: relative;
+    overflow: hidden;
+  }
+  .hero::after {
+    content: ""; position: absolute; right: -60px; top: -60px; width: 240px; height: 240px;
+    background: radial-gradient(circle, rgba(56,189,248,0.16), transparent 68%);
+    pointer-events: none;
+  }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-family: var(--mono); font-size: 11.5px; color: var(--emerald);
+    background: rgba(52,211,153,0.1); border: 1px solid rgba(52,211,153,0.3);
+    padding: 4px 10px; border-radius: 999px; margin-bottom: 12px;
+  }
+  .hero h1 { font-size: clamp(22px, 3.2vw, 33px); line-height: 1.24; font-weight: 800; margin-bottom: 10px; letter-spacing: -0.3px; }
+  .hero h1 .grad {
+    background: linear-gradient(90deg, #38bdf8, #34d399);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .hero-sub { color: var(--muted); font-size: 14.5px; max-width: 960px; margin-bottom: 18px; }
+  .kpi-strip {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px;
+  }
+  .kpi {
+    background: rgba(7, 13, 26, 0.58); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px 14px;
+  }
+  .kpi-val { font-family: var(--mono); font-size: 21px; font-weight: 800; color: #fff; }
+  .kpi-val.cyan { color: var(--cyan); }
+  .kpi-val.emerald { color: var(--emerald); }
+  .kpi-val.amber { color: var(--amber); }
+  .kpi-val.violet { color: var(--violet); }
+  .kpi-lbl { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  /* Section Headers */
+  .section { margin-top: 28px; }
+  .sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .sec-title { font-size: 20px; font-weight: 800; display: flex; align-items: center; gap: 10px; }
+  .sec-tag { font-family: var(--mono); font-size: 11px; color: var(--cyan); background: rgba(56,189,248,0.12); padding: 3px 8px; border-radius: 6px; border: 1px solid rgba(56,189,248,0.28); }
+  .sec-desc { color: var(--muted); font-size: 13.5px; }
+
+  /* Animation Theater */
+  .theater {
+    background: var(--surface);
+    border: 1px solid var(--border-hi);
+    border-radius: 18px;
+    overflow: hidden;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42);
+  }
+  .scene-tabs {
+    display: flex; flex-wrap: wrap; gap: 6px;
+    padding: 12px 14px; background: rgba(7,13,26,0.72); border-bottom: 1px solid var(--border);
+  }
+  .scene-tab {
+    border: 1px solid var(--border); background: rgba(24,39,68,0.45); color: var(--muted);
+    padding: 7px 12px; border-radius: 10px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+    transition: all .15s; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .scene-tab:hover { border-color: rgba(56,189,248,0.45); color: #fff; }
+  .scene-tab.active {
+    background: linear-gradient(135deg, rgba(56,189,248,0.24), rgba(52,211,153,0.18));
+    border-color: var(--cyan); color: #fff;
+  }
+  .scene-num {
+    font-family: var(--mono); font-size: 11px; background: rgba(255,255,255,0.12);
+    padding: 1px 6px; border-radius: 5px;
+  }
+  .canvas-wrap {
+    position: relative; width: 100%; background: #060b16;
+    border-bottom: 1px solid var(--border);
+  }
+  #mflashCanvas { display: block; width: 100%; height: auto; aspect-ratio: 1120 / 520; }
+  .controls-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 11px 16px; background: rgba(7,13,26,0.72); border-bottom: 1px solid var(--border);
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    border: 1px solid var(--border); background: var(--surface-hi); color: var(--text);
+    padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+    transition: all .15s; display: inline-flex; align-items: center; gap: 5px;
+  }
+  .btn:hover { border-color: var(--cyan); color: #fff; }
+  .btn.primary { background: linear-gradient(135deg, #0284c7, #059669); border-color: transparent; color: #fff; }
+  .btn.primary:hover { filter: brightness(1.1); }
+  .btn.active-pill { border-color: var(--emerald); background: rgba(52,211,153,0.18); color: #a7f3d0; }
+  .progress-wrap { flex: 1; min-width: 150px; max-width: 300px; display: flex; align-items: center; gap: 8px; }
+  .progress-bar { flex: 1; height: 6px; background: rgba(148,163,184,0.2); border-radius: 999px; overflow: hidden; cursor: pointer; }
+  .progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--cyan), var(--emerald)); transition: width .08s linear; }
+  .progress-txt { font-family: var(--mono); font-size: 11.5px; color: var(--muted); min-width: 44px; text-align: right; }
+  .scene-caption {
+    padding: 16px 18px; display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; align-items: start;
+  }
+  @media (max-width: 820px) { .scene-caption { grid-template-columns: 1fr; } }
+  .cap-title { font-size: 15px; font-weight: 700; color: #fff; margin-bottom: 5px; }
+  .cap-body { font-size: 13.5px; color: var(--muted); }
+  .cap-metrics {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
+  }
+  .cap-pill {
+    background: rgba(7,13,26,0.65); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px;
+  }
+  .cap-pill-k { font-size: 11px; color: var(--muted); }
+  .cap-pill-v { font-family: var(--mono); font-size: 14px; font-weight: 700; color: var(--cyan); }
+
+  /* Cards Grid */
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  @media (max-width: 920px) { .grid-3, .grid-2 { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px;
+  }
+  .card.wall { border-top: 3px solid var(--red); }
+  .card.pillar { border-top: 3px solid var(--emerald); }
+  .card-tag { font-family: var(--mono); font-size: 11px; font-weight: 700; margin-bottom: 6px; display: inline-block; padding: 2px 8px; border-radius: 5px; }
+  .card-tag.red { color: #fecaca; background: rgba(248,113,113,0.16); }
+  .card-tag.green { color: #a7f3d0; background: rgba(52,211,153,0.16); }
+  .card h3 { font-size: 16px; font-weight: 700; margin-bottom: 8px; color: #fff; }
+  .card p, .card li { font-size: 13.5px; color: var(--muted); }
+  .card ul { padding-left: 18px; margin-top: 6px; }
+  .card li { margin-bottom: 5px; }
+  .hl { color: #fff; font-weight: 700; font-family: var(--mono); font-size: 12.5px; }
+
+  /* Benchmark Section */
+  .bench-toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .chart-box {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px;
+  }
+  .chart-title { font-size: 15px; font-weight: 700; color: #fff; margin-bottom: 4px; }
+  .chart-sub { font-size: 12.5px; color: var(--muted); margin-bottom: 12px; }
+  svg.chart-svg { width: 100%; height: auto; display: block; }
+
+  /* Calculator */
+  .calc-grid { display: grid; grid-template-columns: 1fr 1.25fr; gap: 18px; }
+  @media (max-width: 900px) { .calc-grid { grid-template-columns: 1fr; } }
+  .slider-row { margin-bottom: 14px; }
+  .slider-head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 5px; }
+  .slider-val { font-family: var(--mono); color: var(--cyan); font-weight: 700; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); cursor: pointer; }
+  .toggle-row { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; background: rgba(7,13,26,0.55); border: 1px solid var(--border); border-radius: 10px; font-size: 13px; }
+  .out-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px; }
+  .out-box { background: rgba(7,13,26,0.62); border: 1px solid var(--border); border-radius: 11px; padding: 11px 13px; }
+  .out-k { font-size: 11.5px; color: var(--muted); }
+  .out-v { font-family: var(--mono); font-size: 18px; font-weight: 800; color: #fff; margin-top: 2px; }
+  .out-s { font-size: 11.5px; color: var(--emerald); margin-top: 2px; }
+  .verdict-box {
+    border-radius: 12px; padding: 12px 14px; font-size: 13px;
+    border: 1px solid rgba(52,211,153,0.4); background: rgba(52,211,153,0.1); color: #d1fae5;
+  }
+  .verdict-box.warn { border-color: rgba(251,191,36,0.45); background: rgba(251,191,36,0.1); color: #fef3c7; }
+  .bar-track { height: 10px; background: rgba(148,163,184,0.18); border-radius: 999px; overflow: hidden; margin-top: 5px; }
+  .bar-fill { height: 100%; border-radius: 999px; transition: width .25s ease; }
+
+  /* Decision Table */
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 11px 13px; text-align: left; border-bottom: 1px solid var(--border); }
+  th { background: rgba(7,13,26,0.75); color: #cbd5e1; font-weight: 700; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  .td-hi { color: var(--emerald); font-weight: 700; }
+  .td-bad { color: var(--red); font-weight: 600; }
+
+  .footer {
+    margin-top: 36px; padding-top: 18px; border-top: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+    font-size: 12.5px; color: var(--muted);
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-badge">MFlashKV · #888</span>
+      <span data-i18n="brandTitle">MiniMax MFlashKV 工作原理动画与工程精读馆</span>
+    </div>
+    <nav class="nav-links">
+      <a href="#theater" data-i18n="navAnim">🎬 工作原理动画</a>
+      <a href="#walls" data-i18n="navWalls">🧱 为何此前无人做到</a>
+      <a href="#pillars" data-i18n="navPillars">⚙️ 四大工程支柱</a>
+      <a href="#benchmarks" data-i18n="navBench">📊 实测基准</a>
+      <a href="#calculator" data-i18n="navCalc">🧮 TCO/重叠沙盘</a>
+      <a href="../components/minimax-mflashkv-model-storage-codesign-nvme-rdma-faq.md" data-i18n="navDocZh">📖 中文 FAQ</a>
+      <a href="../components/minimax-mflashkv-model-storage-codesign-nvme-rdma-faq.en.md" data-i18n="navDocEn">📘 EN FAQ</a>
+      <button id="langToggle" class="lang-btn" type="button">EN / 中文</button>
+    </nav>
+  </div>
+</header>
+
+<main class="container">
+  <!-- HERO -->
+  <section class="hero">
+    <div class="eyebrow" data-i18n="heroEyebrow">MODEL-STORAGE CO-DESIGN · OPEN-SOURCE MIT (MiniMax-AI/MFlashKV) · 60FPS INTERACTIVE LAB</div>
+    <h1><span class="grad">MiniMax MFlashKV</span> — <span data-i18n="heroTitle">跨节点池化 NVMe SSD 如何跑出“近 HBM 性能”且吞吐反超纯 HBM 1.39×？</span></h1>
+    <p class="hero-sub" data-i18n="heroSub">面向 1M 上下文、数千并发多轮 Agent（DeepSWE 轨迹，9.4–21.9 TB KV 工作集）：拆解传统黑盒卸载为何撞死在三堵物理墙，并通过 60fps 交互式动画演示 MFlashKV 的 2-M 前瞻索引、4:1 Softmax-FP4 压缩、4 KiB 页对齐共享 KV 与 0-CPU 链式 RDMA-NVMe 引擎。</p>
+    <div class="kpi-strip">
+      <div class="kpi">
+        <div class="kpi-val emerald">53.8K tok/s</div>
+        <div class="kpi-lbl" data-i18n="kpi1">1,920 并发 @ 23.1ms P50 TPOT（1.39× All-HBM）</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val cyan">0.2% – 1.7%</div>
+        <div class="kpi-lbl" data-i18n="kpi2">远端 SSD 读停顿（vs. Janus 20.5%–23.4%）</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val amber">16.22 μs</div>
+        <div class="kpi-lbl" data-i18n="kpi3">GPU 链式 RDMA 提交耗时（0 CPU、0 自旋，快 3.4×）</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val violet">14.2×</div>
+        <div class="kpi-lbl" data-i18n="kpi4">4:1 Softmax-FP4 索引压缩（4,096B → 288B/块）</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">~176×</div>
+        <div class="kpi-lbl" data-i18n="kpi5">池化 SSD ($1.25/GB) 相对 HBM ($220/GB) 成本优势</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 1: INTERACTIVE 60FPS WORKING-PRINCIPLE ANIMATION THEATER -->
+  <section id="theater" class="section">
+    <div class="sec-head">
+      <div>
+        <div class="sec-title"><span class="sec-tag">LIVE ANIMATION</span> <span data-i18n="animHeading">MFlashKV 工作原理交互式 60fps 动画剧场</span></div>
+        <p class="sec-desc" data-i18n="animSub">支持逐幕拆解、自动连播、变速回放与 Janus 黑盒停顿 vs. MFlashKV 零停顿同屏竞速（点击顶部场景或按 Space 播放/暂停）</p>
+      </div>
+    </div>
+
+    <div class="theater">
+      <div class="scene-tabs" id="sceneTabs">
+        <button class="scene-tab active" data-scene="0" type="button"><span class="scene-num">01</span> <span data-i18n="tab0">三堵物理墙（为何此前失败）</span></button>
+        <button class="scene-tab" data-scene="1" type="button"><span class="scene-num">02</span> <span data-i18n="tab1">2-M 前瞻 + 4:1 Softmax-FP4</span></button>
+        <button class="scene-tab" data-scene="2" type="button"><span class="scene-num">03</span> <span data-i18n="tab2">4 KiB 页对齐 + 全局 LRU + 预热</span></button>
+        <button class="scene-tab" data-scene="3" type="button"><span class="scene-num">04</span> <span data-i18n="tab3">0-CPU 链式 RDMA-NVMe 引擎</span></button>
+        <button class="scene-tab" data-scene="4" type="button"><span class="scene-num">05</span> <span data-i18n="tab4">同屏竞速：Janus vs. MFlashKV</span></button>
+      </div>
+
+      <div class="canvas-wrap">
+        <canvas id="mflashCanvas" width="1120" height="520"></canvas>
+      </div>
+
+      <div class="controls-bar">
+        <div class="ctrl-group">
+          <button id="playPauseBtn" class="btn primary" type="button">⏸ <span data-i18n="btnPause">暂停</span></button>
+          <button id="prevSceneBtn" class="btn" type="button">⏮ <span data-i18n="btnPrev">上一幕</span></button>
+          <button id="nextSceneBtn" class="btn" type="button"><span data-i18n="btnNext">下一幕</span> ⏭</button>
+          <button id="autoAdvanceBtn" class="btn active-pill" type="button">🔁 <span data-i18n="btnAuto">自动连播：开</span></button>
+        </div>
+        <div class="progress-wrap">
+          <div id="progressBar" class="progress-bar" title="Click to scrub timeline">
+            <div id="progressFill" class="progress-fill"></div>
+          </div>
+          <span id="progressTxt" class="progress-txt">0%</span>
+        </div>
+        <div class="ctrl-group">
+          <span style="font-size:12px;color:var(--muted)" data-i18n="lblSpeed">倍速:</span>
+          <button class="btn speed-btn" data-speed="0.5" type="button">0.5×</button>
+          <button class="btn speed-btn active-pill" data-speed="1" type="button">1×</button>
+          <button class="btn speed-btn" data-speed="1.5" type="button">1.5×</button>
+          <button class="btn speed-btn" data-speed="2" type="button">2×</button>
+        </div>
+      </div>
+
+      <div class="scene-caption">
+        <div>
+          <div id="capTitle" class="cap-title"></div>
+          <div id="capBody" class="cap-body"></div>
+        </div>
+        <div id="capMetrics" class="cap-metrics"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 2: WHY NOBODY DID IT BEFORE -->
+  <section id="walls" class="section">
+    <div class="sec-head">
+      <div>
+        <div class="sec-title"><span class="sec-tag" style="color:var(--red);border-color:rgba(248,113,113,0.35);background:rgba(248,113,113,0.12)">ROOT CAUSE</span> <span data-i18n="wallsHeading">为什么此前没人能做到？黑盒 SSD 卸载的三堵咬死物理墙</span></div>
+        <p class="sec-desc" data-i18n="wallsSub">只改存储引擎、不改模型注意力结构与训练权重（Black-Box Offloading），在 1M 上下文多轮 Agent 场景下必然撞上三条死胡同</p>
+      </div>
+    </div>
+    <div class="grid-3">
+      <div class="card wall">
+        <span class="card-tag red" data-i18n="w1Tag">墙 1 · 远端随机 I/O 与算力争抢</span>
+        <h3 data-i18n="w1Title">延迟翻倍、93.8% 页放大、CPU/GPU 两头堵</h3>
+        <ul>
+          <li data-i18n="w1L1">跨机 RoCEv2 4 KiB 读 P50 从本地 <span class="hl">32.3 μs</span> 翻倍至 <span class="hl">65.6 μs</span>（P99 <span class="hl">82.4 μs</span>）；16 次串行耗时 <span class="hl">802.1 μs</span> ≈ 整层 Decode（<span class="hl">812 μs</span>）。</li>
+          <li data-i18n="w1L2">单 Token 256 B 读整页 4 KiB NVMe，浪费 <span class="hl">93.8%</span> 闪存带宽。</li>
+          <li data-i18n="w1L3">CPU 驱动 <span class="hl">fio</span> 跑 8 盘 20.6 MIOPS 烧干 <span class="hl">27.8–42.4</span> 核；<span class="hl">BaM</span> GPU 同步轮询锁死 SM；<span class="hl">CoPilotIO</span> 仅限本地 PCIe SSD。</li>
+        </ul>
+      </div>
+      <div class="card wall">
+        <span class="card-tag red" data-i18n="w2Tag">墙 2 · 稀疏索引反客为主</span>
+        <h3 data-i18n="w2Title">索引吃光 63% 算力与 95% HBM KV 显存</h3>
+        <ul>
+          <li data-i18n="w2L1">1M 上下文下 <span class="hl">O(L²)</span> 索引打分在 Decode BS=128 占比飙升至 <span class="hl">63%</span>（16K Append Prefill 达 <span class="hl">66%</span>）。</li>
+          <li data-i18n="w2L2">未池化 FP4 索引键（72 B/tok/layer）在 1M 长度占 <span class="hl">4.78 GiB/req</span>，反噬 <span class="hl">53%–95%</span> HBM KV 空间。</li>
+          <li data-i18n="w2L3">暴力 4× AvgPool（Qwen3.8-Flash-Next 风格）稀释关键针 Key，RULER-32K MK 从 <span class="hl">81.8%</span> 暴跌至 <span class="hl">28.2%</span>。</li>
+        </ul>
+      </div>
+      <div class="card wall">
+        <span class="card-tag red" data-i18n="w3Tag">墙 3 · 黑盒前瞻的精度-停顿死循环</span>
+        <h3 data-i18n="w3Title">不纠偏掉 11.8 点，纠偏又停顿 23.4%</h3>
+        <ul>
+          <li data-i18n="w3L1">未适应模型直接拿前层状态预取，中位漏选 <span class="hl">12.4% (1-A) / 16.0% (2-M) / 18.0% (2-A)</span>，最差层高达 <span class="hl">47%–54%</span>。</li>
+          <li data-i18n="w3L2">硬用漏选块使 RULER-32K MK 从 <span class="hl">81.8%</span> 跌至 <span class="hl">70.0%</span>。</li>
+          <li data-i18n="w3L3"><span class="hl">Janus</span> 跑二次精确索引 + 补读纠偏，导致 <span class="hl">20.5%–23.4%</span> 读停顿、步长慢 <span class="hl">1.37×–1.64×</span>。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3: 4 PILLARS -->
+  <section id="pillars" class="section">
+    <div class="sec-head">
+      <div>
+        <div class="sec-title"><span class="sec-tag" style="color:var(--emerald);border-color:rgba(52,211,153,0.35);background:rgba(52,211,153,0.12)">ENGINEERING SOLUTION</span> <span data-i18n="pillarsHeading">MFlashKV 模型-存储协同的四大工程支柱</span></div>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="card pillar">
+        <span class="card-tag green">PILLAR 1 · 2-M LOOKAHEAD + KL ADAPTATION</span>
+        <h3 data-i18n="p1Title">跨两层 Pre-MoE 前瞻：提前选块即终局（彻底消灭纠偏读）</h3>
+        <ul>
+          <li data-i18n="p1L1">截取 <span class="hl">sg(x_pre[l-2])</span>（与第 l 层输入余弦相似度 <span class="hl">0.85–0.90+</span>）输入第 l 层索引分支（<span class="hl">H_I=16</span> Q 头、1 共享 K 头 <span class="hl">d_idx=128</span>、无 exp 最大点积、<span class="hl">Top-k=128</span>）。</li>
+          <li data-i18n="p1L2">换出 <span class="hl">1.5 层</span> 重叠窗口：<span class="hl">T_sel ≤ T_MoE(l-2)</span>（掩盖在 MoE 通信内），<span class="hl">T_fetch ≤ T_layer(l-1)</span>（掩盖在 l-1 层计算内）；第 0–1 层常驻 HBM。</li>
+          <li data-i18n="p1L3">经 ~420B Token 两阶段 KL 蒸馏中训适应（零 LR/优化器重置），Post-SFT DeepSWE 反升 <span class="hl">40.22% → 43.48% (+3.26)</span>，AIME <span class="hl">87.39% → 88.52%</span>。</li>
+        </ul>
+      </div>
+      <div class="card pillar">
+        <span class="card-tag green">PILLAR 2 · 4:1 LEARNED SOFTMAX POOL + FP4</span>
+        <h3 data-i18n="p2Title">可学习探针 4:1 池化 + FP4 索引压缩（14.2× 瘦身）</h3>
+        <ul>
+          <li data-i18n="p2L1">每层学习探针 <span class="hl">q_hat_l</span> 动态计算 4 个连续 Key 的 Softmax 权重 <span class="hl">w_ij = softmax(q_hat_l · k_{4i+j}^T / √d_idx)</span>，完整保留稀疏关键针信号。</li>
+          <li data-i18n="p2L2">结合 FP4 量化（<span class="hl">18 B/token/layer</span>），单块 16-Token 索引从 <span class="hl">4,096 B</span>（FP16）锐减至 <span class="hl">288 B</span>（<span class="hl">14.2×</span> 压缩，比未池化 FP4 再省 4×）。</li>
+          <li data-i18n="p2L3">1M 全历史索引 100% 轻松常驻 HBM，扫库时间同步缩 4×，确保稳稳落在 <span class="hl">T_MoE(l-2)</span> 内完成。</li>
+        </ul>
+      </div>
+      <div class="card pillar">
+        <span class="card-tag green">PILLAR 3 · 4 KiB SHARED-KV + GLOBAL EXACT-LRU + WARM-UP</span>
+        <h3 data-i18n="p3Title">4 KiB 硬件页零放大 + 全局 Exact-LRU 池 + Prefill 尾部预热</h3>
+        <ul>
+          <li data-i18n="p3L1">Shared-KV MQA（128 Q 头共享 1×256-dim FP8：64B RoPE K + 192B 免旋转 V 直接复用），<span class="hl">16 × 256 B = 4,096 B = 精准 1×4 KiB NVMe 页（0% 读放大）</span>。</li>
+          <li data-i18n="p3L2">单卡统一不分区 Global Exact-LRU（256 槽位冷→热描述符、O(1) 世代失效、3 阶段 GPU Planner + 3 环块表全固化入 CUDA Graph），最差层命中率 <span class="hl">85.2% → 89.3%</span>，最忙层 SSD 读降 <span class="hl">30%</span>。</li>
+          <li data-i18n="p3L3">Prefill 尾部 <span class="hl">min(L_ext, 512)</span> Token 经 <span class="hl">atomicMax</span> 采集热点块（≤512 MiB/req）GPU-RDMA 预载：Step-1 命中率 <span class="hl">0% → 84%</span>（Step-2 达 <span class="hl">90%</span>），Decode SSD 流量降 <span class="hl">25%</span>。</li>
+        </ul>
+      </div>
+      <div class="card pillar">
+        <span class="card-tag green">PILLAR 4 · CPU-BYPASS GPU-DRIVEN RDMA-NVMe ENGINE (MIT)</span>
+        <h3 data-i18n="p4Title">零 CPU 链式单边 RDMA-NVMe 直驱引擎（CUDA Graph 原生）</h3>
+        <ul>
+          <li data-i18n="p4L1">存储端内核模块 <span class="hl">mflashkv_target.ko</span> 独占离线 NVMe，建至多 <span class="hl">160 QP</span>（深度 256–2048 + NVMe WRR QoS 读写隔离），导出 5 个 RDMA MR（SQ / CQ / 4KiB Staging / SQ-Tail DB / CQ-Head DB）。</li>
+          <li data-i18n="p4L2"><span class="hl">submit_batches</span>（SM90+ DOCA GPUNetIO / 昇腾 950 UDMA）：单次发 3 链式 WR（SQE Write → 8B Ordering Read → <span class="hl">MLX5_WQE_CTRL_FENCE</span> Doorbell）仅 <span class="hl">16.22 μs</span> 即返回算 l-1 层，0 GPU 自旋。</li>
+          <li data-i18n="p4L3"><span class="hl">finish_batches</span>（Fused 链式拉取 CQ + SGL 载荷省 1 RTT）；8 盘 <span class="hl">7.92×</span> 线性扩展；32 组跨机 <span class="hl">5.22M</span> 次调用 <span class="hl">0 错误、0 次 >5ms</span>。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 4: VERIFIED BENCHMARKS -->
+  <section id="benchmarks" class="section">
+    <div class="sec-head">
+      <div>
+        <div class="sec-title"><span class="sec-tag">VERIFIED BENCHMARKS</span> <span data-i18n="benchHeading">端到端实测基准：MiniMax-M4 DeepSWE（429 会话 · 51,225 请求 · 32 NVMe SSD）</span></div>
+        <p class="sec-desc" data-i18n="benchSub">所有数值均严格源自论文实测（avg 114.4K prompt，4 节点 32 盘）；点击并发档位切换对比焦点</p>
+      </div>
+    </div>
+    <div class="bench-toolbar" id="benchFilter">
+      <button class="btn active-pill" data-sess="all" type="button" data-i18n="bfAll">全档位总览 (768–1,920)</button>
+      <button class="btn" data-sess="768" type="button">768 Sessions (HBM Fit)</button>
+      <button class="btn" data-sess="1152" type="button">1,152 Sessions (>HBM)</button>
+      <button class="btn" data-sess="1536" type="button">1,536 Sessions (>DRAM)</button>
+      <button class="btn" data-sess="1920" type="button">1,920 Sessions (Peak)</button>
+    </div>
+    <div class="grid-2">
+      <div class="chart-box">
+        <div class="chart-title" data-i18n="c1Title">Decode 吞吐量 (K tok/s) — 越高越好</div>
+        <div class="chart-sub" data-i18n="c1Sub">All-HBM 在 1,152 会话崩盘至 2.1K，HiCache 在 1,536 会话 OOM；MFlashKV SSD 在 1,920 并发登顶 53.8K tok/s</div>
+        <svg id="throughputSvg" class="chart-svg" viewBox="0 0 560 285"></svg>
+      </div>
+      <div class="chart-box">
+        <div class="chart-title" data-i18n="c2Title">中位 P50 TPOT 延迟 (ms) 与 ≤25ms SLA 红线 — 越低越好</div>
+        <div class="chart-sub" data-i18n="c2Sub">MFlashKV SSD 全档位守住 ≤25ms SLA（23.1ms @ 1,920），读停顿仅 0.2%–1.7%（vs. Janus 20.5%–23.4%）</div>
+        <svg id="tpotSvg" class="chart-svg" viewBox="0 0 560 285"></svg>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 5: INTERACTIVE CALCULATOR -->
+  <section id="calculator" class="section">
+    <div class="sec-head">
+      <div>
+        <div class="sec-title"><span class="sec-tag" style="color:var(--amber);border-color:rgba(251,191,36,0.35);background:rgba(251,191,36,0.12)">SA SANDBOX</span> <span data-i18n="calcHeading">架构师交互式沙盘：KV 存储 TCO、索引压缩与 1.5 层重叠余量测算</span></div>
+        <p class="sec-desc" data-i18n="calcSub">基于 MiniMax-M4 实测参数（68 层、5.48 GB/会话基线、18 B/tok/layer 索引、137 μs/64 块远端批量读、7.92×/8 盘线性扩展）实时测算</p>
+      </div>
+    </div>
+
+    <div class="calc-grid">
+      <div class="card">
+        <div class="slider-row">
+          <div class="slider-head"><span data-i18n="slSess">并发活跃/暂停 Agent 会话数</span><span class="slider-val" id="valSess">1,920</span></div>
+          <input id="inSess" type="range" min="400" max="4000" step="64" value="1920">
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span data-i18n="slCtx">单会话平均上下文长度 (Tokens)</span><span class="slider-val" id="valCtx">256K</span></div>
+          <input id="inCtx" type="range" min="64" max="1024" step="32" value="256">
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span data-i18n="slLayer">单层 Decode 计算耗时 T_layer(l-1) (μs)</span><span class="slider-val" id="valLayer">812 μs</span></div>
+          <input id="inLayer" type="range" min="500" max="1200" step="12" value="812">
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span data-i18n="slSsd">池化远端 NVMe SSD 盘数</span><span class="slider-val" id="valSsd">32 Drives</span></div>
+          <input id="inSsd" type="range" min="8" max="64" step="4" value="32">
+        </div>
+        <div class="toggle-row">
+          <span data-i18n="slWarm">开启 Prefill 尾部预热 (min(L, 512), ≤512 MiB/req)</span>
+          <label style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-weight:700;color:var(--emerald)">
+            <input id="inWarm" type="checkbox" checked style="width:16px;height:16px;accent-color:var(--emerald)">
+            <span id="valWarm">ON (Step-1 Hit 84%)</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="out-grid">
+          <div class="out-box">
+            <div class="out-k" data-i18n="outKvK">总 KV 工作集容量</div>
+            <div class="out-v" id="outKv">10.52 TB</div>
+            <div class="out-s" id="outKvSub">2.63× 单机 4TB DRAM 上限</div>
+          </div>
+          <div class="out-box">
+            <div class="out-k" data-i18n="outCapexK">介质 CapEx：HBM vs. DRAM vs. SSD</div>
+            <div class="out-v" id="outCapex" style="color:var(--emerald)">$13.2K</div>
+            <div class="out-s" id="outCapexSub">较 HBM ($2.31M) 省 99.4% · 较 DRAM 省 94%</div>
+          </div>
+          <div class="out-box">
+            <div class="out-k" data-i18n="outIdxK">单请求全历史索引 HBM 占用</div>
+            <div class="out-v" id="outIdx" style="color:var(--violet)">0.30 GiB</div>
+            <div class="out-s" id="outIdxSub">FP16 需 4.25 GiB → 压缩 14.2×</div>
+          </div>
+          <div class="out-box">
+            <div class="out-k" data-i18n="outOvK">远端批量读耗时 vs. T_layer(l-1)</div>
+            <div class="out-v" id="outOv" style="color:var(--cyan)">153 μs / 812 μs</div>
+            <div class="out-s" id="outOvSub">重叠余量 +659 μs（完全掩盖）</div>
+          </div>
+        </div>
+        <div style="margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)">
+            <span data-i18n="barLbl">T_fetch 占 T_layer(l-1) 窗口比例（< 85% 即零停顿安全区）</span>
+            <span id="barPct" style="font-family:var(--mono);color:var(--emerald)">18.8%</span>
+          </div>
+          <div class="bar-track"><div id="barFill" class="bar-fill" style="width:19%;background:var(--emerald)"></div></div>
+        </div>
+        <div id="verdictBox" class="verdict-box"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 6: SA DECISION MATRIX -->
+  <section class="section">
+    <div class="sec-head">
+      <div>
+        <div class="sec-title"><span class="sec-tag">DECISION MATRIX</span> <span data-i18n="matHeading">解决方案架构师选型矩阵：什么时候上 MFlashKV？</span></div>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th data-i18n="thDim">维度</th>
+            <th data-i18n="thHbm">纯 HBM 驻留</th>
+            <th data-i18n="thDram">分层 DRAM RDMA 池 (LMCache / Mooncake / HiCache)</th>
+            <th data-i18n="thJanus">黑盒 SSD 卸载 (Janus 类纠偏)</th>
+            <th data-i18n="thMflash">模型-存储协同 SSD (MiniMax MFlashKV)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-i18n="r1c0">是否需改动/适应模型权重</td>
+            <td data-i18n="r1c1">否</td>
+            <td data-i18n="r1c2">否（支持任意第三方黑盒权重）</td>
+            <td data-i18n="r1c3">否</td>
+            <td class="td-hi" data-i18n="r1c4">是（~420B 中训适应 2-M 索引 + 4:1 Softmax-FP4 + 4KiB KV）</td>
+          </tr>
+          <tr>
+            <td data-i18n="r2c0">KV 介质单价 ($/GB)</td>
+            <td>~$220 / GB</td>
+            <td>$10 – $34 / GB</td>
+            <td>~$1.25 / GB</td>
+            <td class="td-hi">~$1.25 / GB (0% 4 KiB 页读放大)</td>
+          </tr>
+          <tr>
+            <td data-i18n="r3c0">≤25ms TPOT 吞吐上限</td>
+            <td>38.8K tok/s (768 会话见顶)</td>
+            <td>38.6K – 42.9K tok/s (1,152 见顶)</td>
+            <td class="td-bad" data-i18n="r3c3">不达标 (768 即 27.8 ms / 23.4% 停顿)</td>
+            <td class="td-hi" data-i18n="r3c4">53.8K tok/s (1,920 并发 @ 23.1 ms / 0.2% 停顿)</td>
+          </tr>
+          <tr>
+            <td data-i18n="r4c0">数据面 CPU 开销</td>
+            <td>0</td>
+            <td data-i18n="r4c2">低–中</td>
+            <td class="td-bad" data-i18n="r4c3">高（存储代理 + 纠偏调度）</td>
+            <td class="td-hi" data-i18n="r4c4">0（GPU 链式单边 RDMA → mflashkv_target.ko 离线 NVMe）</td>
+          </tr>
+          <tr>
+            <td data-i18n="r5c0">SA 架构建议</td>
+            <td data-i18n="r5c1">短上下文高 QPS 常规服务</td>
+            <td data-i18n="r5c2">托管第三方闭源/开源模型的当前生产首选</td>
+            <td data-i18n="r5c3">仅限离线高容忍延迟批处理</td>
+            <td class="td-hi" data-i18n="r5c4">模型研发商 & 超大规模 128K–1M 多轮 Agent 平台终极基线</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <div data-i18n="footSrc">数据来源：MiniMax-AI/MFlashKV (MIT) &amp; MFlashKV Technical Report (Dec 2026) · 离线自包含 H5 精学馆（Zero External CDN）</div>
+    <div style="display:flex;gap:14px">
+      <a href="index.html" data-i18n="footIndex">← 返回 H5 精读总目录</a>
+      <a href="../components/minimax-mflashkv-model-storage-codesign-nvme-rdma-faq.md" data-i18n="footZh">中文深度 FAQ</a>
+      <a href="../components/minimax-mflashkv-model-storage-codesign-nvme-rdma-faq.en.md" data-i18n="footEn">English Deep-Dive FAQ</a>
+    </div>
+  </footer>
+</main>
+
+<script>
+(function() {
+  'use strict';
+
+  // ======================== BILINGUAL DICTIONARY ========================
+  let lang = 'zh';
+  const I18N = {
+    zh: {
+      brandTitle: 'MiniMax MFlashKV 工作原理动画与工程精读馆',
+      navAnim: '🎬 工作原理动画', navWalls: '🧱 为何此前无人做到', navPillars: '⚙️ 四大工程支柱',
+      navBench: '📊 实测基准', navCalc: '🧮 TCO/重叠沙盘', navDocZh: '📖 中文 FAQ', navDocEn: '📘 EN FAQ',
+      heroEyebrow: 'MODEL-STORAGE CO-DESIGN · OPEN-SOURCE MIT (MiniMax-AI/MFlashKV) · 60FPS INTERACTIVE LAB',
+      heroTitle: '跨节点池化 NVMe SSD 如何跑出“近 HBM 性能”且吞吐反超纯 HBM 1.39×？',
+      heroSub: '面向 1M 上下文、数千并发多轮 Agent（DeepSWE 轨迹，9.4–21.9 TB KV 工作集）：拆解传统黑盒卸载为何撞死在三堵物理墙，并通过 60fps 交互式动画演示 MFlashKV 的 2-M 前瞻索引、4:1 Softmax-FP4 压缩、4 KiB 页对齐共享 KV 与 0-CPU 链式 RDMA-NVMe 引擎。',
+      kpi1: '1,920 并发 @ 23.1ms P50 TPOT（1.39× All-HBM）',
+      kpi2: '远端 SSD 读停顿（vs. Janus 20.5%–23.4%）',
+      kpi3: 'GPU 链式 RDMA 提交耗时（0 CPU、0 自旋，快 3.4×）',
+      kpi4: '4:1 Softmax-FP4 索引压缩（4,096B → 288B/块）',
+      kpi5: '池化 SSD ($1.25/GB) 相对 HBM ($220/GB) 成本优势',
+      animHeading: 'MFlashKV 工作原理交互式 60fps 动画剧场',
+      animSub: '支持逐幕拆解、自动连播、变速回放与 Janus 黑盒停顿 vs. MFlashKV 零停顿同屏竞速（点击顶部场景或按 Space 播放/暂停）',
+      tab0: '三堵物理墙（为何此前失败）', tab1: '2-M 前瞻 + 4:1 Softmax-FP4',
+      tab2: '4 KiB 页对齐 + 全局 LRU + 预热', tab3: '0-CPU 链式 RDMA-NVMe 引擎',
+      tab4: '同屏竞速：Janus vs. MFlashKV',
+      btnPause: '暂停', btnPlay: '播放', btnPrev: '上一幕', btnNext: '下一幕',
+      btnAutoOn: '自动连播：开', btnAutoOff: '自动连播：关', lblSpeed: '倍速:',
+      wallsHeading: '为什么此前没人能做到？黑盒 SSD 卸载的三堵咬死物理墙',
+      wallsSub: '只改存储引擎、不改模型注意力结构与训练权重（Black-Box Offloading），在 1M 上下文多轮 Agent 场景下必然撞上三条死胡同',
+      w1Tag: '墙 1 · 远端随机 I/O 与算力争抢', w1Title: '延迟翻倍、93.8% 页放大、CPU/GPU 两头堵',
+      w1L1: '跨机 RoCEv2 4 KiB 读 P50 从本地 32.3 μs 翻倍至 65.6 μs（P99 82.4 μs）；16 次串行耗时 802.1 μs ≈ 整层 Decode（812 μs）。',
+      w1L2: '单 Token 256 B 读整页 4 KiB NVMe，浪费 93.8% 闪存带宽。',
+      w1L3: 'CPU 驱动 fio 跑 8 盘 20.6 MIOPS 烧干 27.8–42.4 核；BaM GPU 同步轮询锁死 SM；CoPilotIO 仅限本地 PCIe SSD。',
+      w2Tag: '墙 2 · 稀疏索引反客为主', w2Title: '索引吃光 63% 算力与 95% HBM KV 显存',
+      w2L1: '1M 上下文下 O(L²) 索引打分在 Decode BS=128 占比飙升至 63%（16K Append Prefill 达 66%）。',
+      w2L2: '未池化 FP4 索引键（72 B/tok/layer）在 1M 长度占 4.78 GiB/req，反噬 53%–95% HBM KV 空间。',
+      w2L3: '暴力 4× AvgPool（Qwen3.8-Flash-Next 风格）稀释关键针 Key，RULER-32K MK 从 81.8% 暴跌至 28.2%。',
+      w3Tag: '墙 3 · 黑盒前瞻的精度-停顿死循环', w3Title: '不纠偏掉 11.8 点，纠偏又停顿 23.4%',
+      w3L1: '未适应模型直接拿前层状态预取，中位漏选 12.4% (1-A) / 16.0% (2-M) / 18.0% (2-A)，最差层高达 47%–54%。',
+      w3L2: '硬用漏选块使 RULER-32K MK 从 81.8% 跌至 70.0%。',
+      w3L3: 'Janus 跑二次精确索引 + 补读纠偏，导致 20.5%–23.4% 读停顿、步长慢 1.37×–1.64×。',
+      pillarsHeading: 'MFlashKV 模型-存储协同的四大工程支柱',
+      p1Title: '跨两层 Pre-MoE 前瞻：提前选块即终局（彻底消灭纠偏读）',
+      p1L1: '截取 sg(x_pre[l-2])（与第 l 层输入余弦相似度 0.85–0.90+）输入第 l 层索引分支（H_I=16 Q 头、1 共享 K 头 d_idx=128、无 exp 最大点积、Top-k=128）。',
+      p1L2: '换出 1.5 层重叠窗口：T_sel ≤ T_MoE(l-2)（掩盖在 MoE 通信内），T_fetch ≤ T_layer(l-1)（掩盖在 l-1 层计算内）；第 0–1 层常驻 HBM。',
+      p1L3: '经 ~420B Token 两阶段 KL 蒸馏中训适应（零 LR/优化器重置），Post-SFT DeepSWE 反升 40.22% → 43.48% (+3.26)，AIME 87.39% → 88.52%。',
+      p2Title: '可学习探针 4:1 池化 + FP4 索引压缩（14.2× 瘦身）',
+      p2L1: '每层学习探针 q_hat_l 动态计算 4 个连续 Key 的 Softmax 权重，完整保留稀疏关键针信号。',
+      p2L2: '结合 FP4 量化（18 B/token/layer），单块 16-Token 索引从 4,096 B（FP16）锐减至 288 B（14.2× 压缩，比未池化 FP4 再省 4×）。',
+      p2L3: '1M 全历史索引 100% 轻松常驻 HBM，扫库时间同步缩 4×，确保稳稳落在 T_MoE(l-2) 内完成。',
+      p3Title: '4 KiB 硬件页零放大 + 全局 Exact-LRU 池 + Prefill 尾部预热',
+      p3L1: 'Shared-KV MQA（128 Q 头共享 1×256-dim FP8：64B RoPE K + 192B 免旋转 V 直接复用），16 × 256 B = 4,096 B = 精准 1×4 KiB NVMe 页（0% 读放大）。',
+      p3L2: '单卡统一不分区 Global Exact-LRU（256 槽位冷→热描述符、O(1) 世代失效、3 阶段 GPU Planner + 3 环块表固化入 CUDA Graph），最差层命中率 85.2% → 89.3%，最忙层 SSD 读降 30%。',
+      p3L3: 'Prefill 尾部 min(L_ext, 512) Token 经 atomicMax 采集热点块（≤512 MiB/req）GPU-RDMA 预载：Step-1 命中率 0% → 84%（Step-2 达 90%），Decode SSD 流量降 25%。',
+      p4Title: '零 CPU 链式单边 RDMA-NVMe 直驱引擎（CUDA Graph 原生）',
+      p4L1: '存储端内核模块 mflashkv_target.ko 独占离线 NVMe，建至多 160 QP（深度 256–2048 + NVMe WRR QoS 读写隔离），导出 5 个 RDMA MR（SQ / CQ / 4KiB Staging / SQ-Tail DB / CQ-Head DB）。',
+      p4L2: 'submit_batches（SM90+ DOCA GPUNetIO / 昇腾 950 UDMA）：单次发 3 链式 WR（SQE Write → 8B Ordering Read → MLX5_WQE_CTRL_FENCE Doorbell）仅 16.22 μs 即返回算 l-1 层，0 GPU 自旋。',
+      p4L3: 'finish_batches（Fused 链式拉取 CQ + SGL 载荷省 1 RTT）；8 盘 7.92× 线性扩展；32 组跨机 5.22M 次调用 0 错误、0 次 >5ms。',
+      benchHeading: '端到端实测基准：MiniMax-M4 DeepSWE（429 会话 · 51,225 请求 · 32 NVMe SSD）',
+      benchSub: '所有数值均严格源自论文实测（avg 114.4K prompt，4 节点 32 盘）；点击并发档位切换对比焦点',
+      bfAll: '全档位总览 (768–1,920)',
+      c1Title: 'Decode 吞吐量 (K tok/s) — 越高越好',
+      c1Sub: 'All-HBM 在 1,152 会话崩盘至 2.1K，HiCache 在 1,536 会话 OOM；MFlashKV SSD 在 1,920 并发登顶 53.8K tok/s',
+      c2Title: '中位 P50 TPOT 延迟 (ms) 与 ≤25ms SLA 红线 — 越低越好',
+      c2Sub: 'MFlashKV SSD 全档位守住 ≤25ms SLA（23.1ms @ 1,920），读停顿仅 0.2%–1.7%（vs. Janus 20.5%–23.4%）',
+      calcHeading: '架构师交互式沙盘：KV 存储 TCO、索引压缩与 1.5 层重叠余量测算',
+      calcSub: '基于 MiniMax-M4 实测参数（68 层、5.48 GB/会话基线、18 B/tok/layer 索引、137 μs/64 块远端批量读、7.92×/8 盘线性扩展）实时测算',
+      slSess: '并发活跃/暂停 Agent 会话数', slCtx: '单会话平均上下文长度 (Tokens)',
+      slLayer: '单层 Decode 计算耗时 T_layer(l-1) (μs)', slSsd: '池化远端 NVMe SSD 盘数',
+      slWarm: '开启 Prefill 尾部预热 (min(L, 512), ≤512 MiB/req)',
+      outKvK: '总 KV 工作集容量', outCapexK: '介质 CapEx：HBM vs. DRAM vs. SSD',
+      outIdxK: '单请求全历史索引 HBM 占用', outOvK: '远端批量读耗时 vs. T_layer(l-1)',
+      barLbl: 'T_fetch 占 T_layer(l-1) 窗口比例（< 85% 即零停顿安全区）',
+      matHeading: '解决方案架构师选型矩阵：什么时候上 MFlashKV？',
+      thDim: '维度', thHbm: '纯 HBM 驻留', thDram: '分层 DRAM RDMA 池 (LMCache / Mooncake / HiCache)',
+      thJanus: '黑盒 SSD 卸载 (Janus 类纠偏)', thMflash: '模型-存储协同 SSD (MiniMax MFlashKV)',
+      r1c0: '是否需改动/适应模型权重', r1c1: '否', r1c2: '否（支持任意第三方黑盒权重）', r1c3: '否', r1c4: '是（~420B 中训适应 2-M 索引 + 4:1 Softmax-FP4 + 4KiB KV）',
+      r2c0: 'KV 介质单价 ($/GB)',
+      r3c0: '≤25ms TPOT 吞吐上限', r3c3: '不达标 (768 即 27.8 ms / 23.4% 停顿)', r3c4: '53.8K tok/s (1,920 并发 @ 23.1 ms / 0.2% 停顿)',
+      r4c0: '数据面 CPU 开销', r4c2: '低–中', r4c3: '高（存储代理 + 纠偏调度）', r4c4: '0（GPU 链式单边 RDMA → mflashkv_target.ko 离线 NVMe）',
+      r5c0: 'SA 架构建议', r5c1: '短上下文高 QPS 常规服务', r5c2: '托管第三方闭源/开源模型的当前生产首选', r5c3: '仅限离线高容忍延迟批处理', r5c4: '模型研发商 & 超大规模 128K–1M 多轮 Agent 平台终极基线',
+      footSrc: '数据来源：MiniMax-AI/MFlashKV (MIT) & MFlashKV Technical Report (Dec 2026) · 离线自包含 H5 精学馆（Zero External CDN）',
+      footIndex: '← 返回 H5 精读总目录', footZh: '中文深度 FAQ', footEn: 'English Deep-Dive FAQ'
+    },
+    en: {
+      brandTitle: 'MiniMax MFlashKV — Working-Principle Animation & Architecture Lab',
+      navAnim: '🎬 Live Animation', navWalls: '🧱 Why Nobody Did It', navPillars: '⚙️ 4 Co-Design Pillars',
+      navBench: '📊 Benchmarks', navCalc: '🧮 TCO & Overlap Sandbox', navDocZh: '📖 ZH FAQ', navDocEn: '📘 EN FAQ',
+      heroEyebrow: 'MODEL-STORAGE CO-DESIGN · OPEN-SOURCE MIT (MiniMax-AI/MFlashKV) · 60FPS INTERACTIVE LAB',
+      heroTitle: 'How Disaggregated NVMe SSDs Achieve Near-HBM Speed & Beat All-HBM Throughput by 1.39×',
+      heroSub: 'Built for 1M-context, multi-turn coding agents (DeepSWE traces, 9.4–21.9 TB KV working sets): explore why black-box SSD offloading hits 3 interlocked walls, and watch 60fps interactive animations of 2-M lookahead, 4:1 Softmax-FP4 indexing, 4 KiB page-aligned Shared-KV, and the 0-CPU chained RDMA-NVMe engine.',
+      kpi1: '1,920 sessions @ 23.1ms P50 TPOT (1.39× All-HBM)',
+      kpi2: 'Remote SSD read stall (vs. Janus 20.5%–23.4%)',
+      kpi3: 'Chained GPU RDMA submit (0 CPU, 0 spin, 3.4× faster)',
+      kpi4: '4:1 Softmax-FP4 index shrink (4,096B → 288B/block)',
+      kpi5: 'Pooled SSD ($1.25/GB) cost savings vs. HBM ($220/GB)',
+      animHeading: 'Interactive 60fps MFlashKV Working-Principle Animation Theater',
+      animSub: 'Step through all 5 scenes, auto-play continuously, adjust speed, or watch the live side-by-side Janus vs. MFlashKV pipeline race (Press Space to Play/Pause)',
+      tab0: '3 Interlocked Walls', tab1: '2-M Lookahead + 4:1 Softmax-FP4',
+      tab2: '4 KiB Shared-KV + Global LRU + Warm-Up', tab3: '0-CPU Chained RDMA-NVMe Engine',
+      tab4: 'Pipeline Race: Janus vs. MFlashKV',
+      btnPause: 'Pause', btnPlay: 'Play', btnPrev: 'Prev', btnNext: 'Next',
+      btnAutoOn: 'Auto-Play: ON', btnAutoOff: 'Auto-Play: OFF', lblSpeed: 'Speed:',
+      wallsHeading: 'Why Did Nobody Achieve This Before? 3 Interlocked Walls of Black-Box Offloading',
+      wallsSub: 'Treating the LLM as a frozen black box forces every remote SSD offloader into three coupled physical & algorithmic dead-ends',
+      w1Tag: 'WALL 1 · REMOTE RANDOM I/O & CONTENTION', w1Title: '2× Latency, 93.8% Page Waste & CPU/GPU Contention',
+      w1L1: 'Remote RoCEv2 4 KiB P50 doubles from 32.3 μs (local) to 65.6 μs (P99 82.4 μs); 16 serial reads take 802.1 μs ≈ an entire 812 μs decode layer.',
+      w1L2: 'Fetching a 256 B token inside a 4 KiB NVMe page wastes 93.8% of flash & fabric bandwidth.',
+      w1L3: 'CPU fio saturates 8 SSDs at 20.6 MIOPS burning 27.8–42.4 cores; BaM GPU polling stalls SMs; CoPilotIO is local-PCIe only.',
+      w2Tag: 'WALL 2 · INDEXER COMPUTE & HBM INVERSION', w2Title: 'Indexer Eats 63% Decode Time & 95% HBM KV Quota',
+      w2L1: 'At 1M context, O(L²) index scoring grows to 56% (BS=64) and 63% (BS=128) of decode time (66% on 16K append prefill).',
+      w2L2: 'Unpooled FP4 index keys (72 B/tok/layer) consume 4.78 GiB/req at 1M—53%–95% of HBM KV footprint.',
+      w2L3: 'Naive 4× AvgPool dilutes salient keys and crashes RULER-32K MK accuracy from 81.8% to 28.2%.',
+      w3Tag: 'WALL 3 · LOOKAHEAD-ACCURACY DILEMMA', w3Title: 'Skip Correction (-11.8 pts) or Correct (+23.4% Stall)',
+      w3L1: 'Unadapted early hidden states miss 12.4% (1-A) / 16.0% (2-M) / 18.0% (2-A) median Top-k blocks (47%–54% worst layer).',
+      w3L2: 'Consuming unadapted early picks drops RULER-32K MK from 81.8% to 70.0%.',
+      w3L3: 'Janus runs a 2nd exact indexer pass + corrective reads, causing 20.5%–23.4% stall and 1.37×–1.64× slower steps.',
+      pillarsHeading: 'MFlashKV Model-Storage Co-Design: 4 Engineering Pillars',
+      p1Title: '2-Layer Pre-MoE Lookahead (2-M): Early Selection Becomes Final',
+      p1L1: 'Taps detached sg(x_pre[l-2]) (0.85–0.90+ cosine sim under target RMSNorm) into layer l Index Branch (H_I=16 Q, 1 shared K, d_idx=128, exp-free max dot-product, Top-k=128).',
+      p1L2: 'Opens 1.5-layer window: T_sel ≤ T_MoE(l-2) (hides inside MoE all-to-all) and T_fetch ≤ T_layer(l-1) (hides inside full layer l-1); layers 0–1 stay HBM-resident.',
+      p1L3: 'Two-stage ~420B-token KL distillation adaptation (zero LR reset) eliminates corrective reads and lifts post-SFT DeepSWE 40.22% → 43.48% (+3.26) & AIME 87.39% → 88.52%.',
+      p2Title: 'Learned 4:1 Softmax Pool + FP4 Index Compression (14.2× Smaller)',
+      p2L1: 'Per-layer learnable probe q_hat_l computes softmax weights across 4 consecutive keys, preserving salient needle keys.',
+      p2L2: 'With FP4 quantization (18 B/token/layer), a 16-token block index shrinks from 4,096 B (FP16) to 288 B (14.2× smaller, 4× vs. unpooled FP4).',
+      p2L3: 'Full-history 1M indices stay 100% HBM-resident and finish scanning comfortably inside T_MoE(l-2).',
+      p3Title: '4 KiB Page-Aligned Shared-KV + Global Exact-LRU + Prefill Tail Warm-Up',
+      p3L1: 'Shared-KV MQA (128 Q heads share 1×256-dim FP8: 64-dim RoPE K + 192-dim rotation-free V), so 16 × 256 B = 4,096 B = exact 1×4 KiB NVMe page (0% amplification).',
+      p3L2: 'Single unpartitioned Global Exact-LRU per GPU (256-slot cold-to-hot descriptors, O(1) gen invalidation, 3-stage planner + 3-ring table inside CUDA Graph) lifts worst-layer hit 85.2% → 89.3% & cuts busiest-layer SSD reads 30%.',
+      p3L3: 'Prefill Tail Warm-Up tracks trailing min(L_ext, 512) tokens via atomicMax (≤512 MiB/req) over GPU-RDMA: Step-1 hit jumps 0% → 84% (90% at Step 2), cutting decode SSD traffic 25%.',
+      p4Title: 'CPU-Bypass GPU-Driven Cross-Node RDMA-NVMe Engine (MIT)',
+      p4L1: 'Kernel module mflashkv_target.ko takes exclusive ownership of offline NVMe drives (up to 160 QPs, depth 256–2048, optional NVMe WRR QoS) and exports 5 RDMA MRs per QP (SQ, CQ, 4KiB Staging, SQ-Tail DB, CQ-Head DB).',
+      p4L2: 'submit_batches (SM90+ DOCA GPUNetIO / Ascend 950 UDMA) posts 3 chained one-sided WRs (SQE Write → 8B Ordering Read → MLX5_WQE_CTRL_FENCE Doorbell) in 16.22 μs (3.4× faster), zero GPU spinning.',
+      p4L3: 'finish_batches (Fused chained CQ + SGL payload read saves 1 RTT); 7.92× scaling across 8 SSDs (99% linear); 5.22M calls across 32 pairs = 0 errors & 0 calls > 5 ms.',
+      benchHeading: 'Verified End-to-End Benchmarks: MiniMax-M4 DeepSWE (429 Sessions · 51,225 Reqs · 32 NVMe SSDs)',
+      benchSub: 'All measurements strictly from primary paper evaluation (avg 114.4K prompt, 4 nodes / 32 SSDs); click session tier to focus',
+      bfAll: 'All Tiers (768–1,920)',
+      c1Title: 'Decode Throughput (K tok/s) — Higher is Better',
+      c1Sub: 'All-HBM collapses to 2.1K at 1,152 sessions; HiCache OOMs at 1,536; MFlashKV SSD reaches 53.8K tok/s at 1,920 sessions',
+      c2Title: 'Median P50 TPOT (ms) vs. ≤25ms SLA Threshold — Lower is Better',
+      c2Sub: 'MFlashKV SSD stays under 25ms SLA across all tiers (23.1ms @ 1,920) with 0.2%–1.7% stall (vs. Janus 20.5%–23.4%)',
+      calcHeading: 'Solution Architect Sandbox: Storage TCO, Index Footprint & 1.5-Layer Overlap Margin',
+      calcSub: 'Live model grounded in MiniMax-M4 measurements (68 layers, 5.48 GB/session baseline, 18 B/tok/layer index, 137 μs/64-block remote read, 7.92×/8-SSD scaling)',
+      slSess: 'Concurrent Active / Paused Agent Sessions', slCtx: 'Average Context Length per Session (Tokens)',
+      slLayer: 'Per-Layer Decode Compute Time T_layer(l-1) (μs)', slSsd: 'Pooled Disaggregated NVMe SSD Count',
+      slWarm: 'Enable Prefill Tail Warm-Up (min(L, 512), ≤512 MiB/req)',
+      outKvK: 'Total KV Working Set', outCapexK: 'Media CapEx: HBM vs. DRAM vs. SSD',
+      outIdxK: 'Full-History Index HBM per Request', outOvK: 'Batched Remote Fetch vs. T_layer(l-1)',
+      barLbl: 'T_fetch Share of T_layer(l-1) Window (< 85% = Zero-Stall Safe Zone)',
+      matHeading: 'Solution Architect Decision Matrix: When Should You Adopt MFlashKV?',
+      thDim: 'Dimension', thHbm: 'All-HBM Residency', thDram: 'Tiered DRAM RDMA Pool (LMCache / Mooncake / HiCache)',
+      thJanus: 'Black-Box SSD Offload (Janus-Class)', thMflash: 'Model-Storage Co-Design SSD (MiniMax MFlashKV)',
+      r1c0: 'Model Adaptation Required?', r1c1: 'No', r1c2: 'No (any 3rd-party frozen weights)', r1c3: 'No', r1c4: 'Yes (~420B mid-training for 2-M index + 4:1 Softmax-FP4 + 4KiB KV)',
+      r2c0: 'KV Media CapEx ($/GB)',
+      r3c0: 'Peak Throughput @ ≤25ms TPOT', r3c3: 'Fails SLA (27.8 ms & 23.4% stall at 768)', r3c4: '53.8K tok/s (1,920 sessions @ 23.1 ms, 0.2% stall)',
+      r4c0: 'Data-Plane CPU Overhead', r4c2: 'Low–Moderate', r4c3: 'High (proxy + corrective scheduling)', r4c4: '0 (GPU chained RDMA → mflashkv_target.ko offline NVMe)',
+      r5c0: 'SA Recommendation', r5c1: 'Short-context high-QPS serving', r5c2: 'Production default for frozen 3rd-party weights', r5c3: 'Offline / latency-tolerant batch only', r5c4: 'Frontier model builders & 128K–1M multi-turn agent clouds',
+      footSrc: 'Sources: MiniMax-AI/MFlashKV (MIT) & MFlashKV Technical Report (Dec 2026) · Offline Self-Contained H5 Lab (Zero External CDN)',
+      footIndex: '← Back to H5 Lab Index', footZh: 'Chinese Deep-Dive FAQ', footEn: 'English Deep-Dive FAQ'
+    }
+  };
+
+  const SCENES = [
+    {
+      zh: {
+        title: '第 1 幕 · 为什么此前没人做到？传统黑盒 SSD 卸载的三堵死墙',
+        body: '当多轮 Agent 并发升至 1,700–4,000 会话（9.4–21.9 TB KV），纯 HBM ($220/GB) 与 4TB DRAM 彻底爆仓。但直接在黑盒模型上卸载到远端 SSD 会同时撞墙：① 256B Token 读 4KiB 页浪费 93.8% 带宽，CPU fio 烧干 42.4 核，BaM GPU 轮询锁死算力；② 1M 上下文索引吞噬 63% Decode 时间与 4.78 GiB/req HBM；③ 黑盒预取漏选导致 Janus 必须补读纠偏，造成 23.4% 读停顿。',
+        metrics: [['9.4–21.9 TB', '1,700–4,000 会话 KV 工作集'], ['93.8% 浪费', '256B Token 读 4 KiB 页放大'], ['63% Decode', '1M BS=128 索引算力占比'], ['23.4% 停顿', 'Janus 黑盒纠偏关键路径阻塞']]
+      },
+      en: {
+        title: 'Scene 1 · Why Nobody Did It Before: 3 Interlocked Walls of Black-Box SSD Offloading',
+        body: 'At 1,700–4,000 multi-turn agent sessions (9.4–21.9 TB KV), HBM ($220/GB) and 4 TB DRAM overflow. Offloading a frozen black-box LLM to remote SSD hits 3 walls: (1) 256B token reads waste 93.8% of 4 KiB pages while CPU fio burns 42.4 cores and BaM stalls GPU warps; (2) 1M indexing consumes 63% of decode time and 4.78 GiB/req HBM; (3) unadapted prefetch forces Janus corrective reads, stalling 23.4% of step time.',
+        metrics: [['9.4–21.9 TB', '1,700–4,000 Session KV Set'], ['93.8% Waste', '256B Token in 4 KiB Page'], ['63% Decode', '1M BS=128 Indexer Share'], ['23.4% Stall', 'Janus Corrective Read Block']]
+      }
+    },
+    {
+      zh: {
+        title: '第 2 幕 · 支柱一 & 二：2-M 两层前瞻（取消纠偏读）+ 4:1 Softmax-FP4 索引压缩（14.2×）',
+        body: 'MFlashKV 在 l-2 层 MoE 前截取止梯度状态 sg(x_pre[l-2])，并行计算第 l 层索引（重叠在 T_MoE(l-2) 内），经 ~420B Token KL 蒸馏适应后，提前选出的 Top-128 块即最终决策——彻底消灭二次索引与补读！同时，每层可学习探针 q_hat_l 对每 4 个 Key 做 Softmax 聚焦池化并量化为 FP4，把 16-Token 块索引从 4,096 B 压至 288 B（14.2×），既守住关键针精度又让全历史索引 100% 常驻 HBM。',
+        metrics: [['1.5 层窗口', 'T_MoE(l-2) + T_layer(l-1)'], ['14.2× 压缩', '4,096B FP16 → 288B/16-tok'], ['43.48%', 'DeepSWE Post-SFT (+3.26 pts)'], ['0 纠偏读', '早期选择即最终决策']]
+      },
+      en: {
+        title: 'Scene 2 · Pillars 1 & 2: 2-M Lookahead (Zero Corrective Reads) + 4:1 Softmax-FP4 Index (14.2×)',
+        body: 'MFlashKV taps detached sg(x_pre[l-2]) before MoE(l-2) to score layer l\'s index in parallel with T_MoE(l-2). After ~420B-token KL distillation, early Top-128 selections are final—eliminating the 2nd indexer pass and all corrective reads! Meanwhile, per-layer learnable probe q_hat_l Softmax-pools 4 consecutive keys into FP4, shrinking a 16-token block index 14.2× (4,096B → 288B) so 1M history stays 100% HBM-resident.',
+        metrics: [['1.5-Layer', 'T_MoE(l-2) + T_layer(l-1)'], ['14.2× Shrink', '4,096B FP16 → 288B/block'], ['43.48%', 'DeepSWE Post-SFT (+3.26 pts)'], ['0 Corrective', 'Early Selection Is Final']]
+      }
+    },
+    {
+      zh: {
+        title: '第 3 幕 · 支柱三：4 KiB 页精准对齐 Shared-KV + 单一全局 Exact-LRU + Prefill 尾部预热',
+        body: '主分支采用 Shared-KV MQA（128 Q 头共享 1×256B FP8），让 16 tokens × 256 B = 4,096 B 严丝合缝卡进 1 个 4 KiB NVMe 物理页（0% 读放大）。单卡采用不分区全局 Exact-LRU 池（256 槽位冷→热描述符、3 阶段 GPU Planner 全入 CUDA Graph），将最忙层 SSD 读砍掉 30%；再叠加 Prefill 末尾 512 Token 热点 GPU-RDMA 预热，Decode 第 1 步命中率从 0% 飙升至 84%！',
+        metrics: [['4,096 B', '16×256B = 100% NVMe 页利用'], ['-30% 读量', '全局 Exact-LRU 削减最忙层'], ['0% → 84%', 'Prefill 预热拉升 Step-1 命中'], ['90% Step-2', '全 Decode SSD 流量再降 25%']]
+      },
+      en: {
+        title: 'Scene 3 · Pillar 3: 4 KiB Page-Aligned Shared-KV + Global Exact-LRU + Prefill Tail Warm-Up',
+        body: 'Shared-KV MQA packs 16 tokens × 256 B (64B RoPE K + 192B V) = exactly 4,096 B = 1× 4 KiB NVMe page (0% sub-page amplification). One unpartitioned Global Exact-LRU pool per GPU (256-slot cold-to-hot descriptors inside CUDA Graph) lifts worst-layer hit rate 85.2% → 89.3% and cuts busiest-layer SSD reads 30%. Prefill Tail Warm-Up (trailing 512 tokens via atomicMax + GPU-RDMA) boosts Step-1 hit rate from 0% to 84%!',
+        metrics: [['4,096 B', '16×256B = 100% NVMe Page Fit'], ['-30% Reads', 'Global Exact-LRU Busiest Layer'], ['0% → 84%', 'Warm-Up Step-1 HBM Hit Rate'], ['90% Step-2', '-25% Total Decode SSD Traffic']]
+      }
+    },
+    {
+      zh: {
+        title: '第 4 幕 · 支柱四：开源 0-CPU 链式单边 RDMA-NVMe 直驱引擎（submit_batches → SSD → finish_batches）',
+        body: '存储端 mflashkv_target.ko 独占离线 NVMe 并导出 5 个 RDMA MR（SQ/CQ/Staging/SQ-Tail/CQ-Head）。GPU Warp 在 CUDA Graph 内调用 submit_batches，一次发出 3 个链式 WR（写 SQE → 8B 保序读 → FENCE 敲门铃）仅耗时 16.22 μs 即退出去算 l-1 层（全程 0 CPU、0 GPU 自旋）；SSD 自主 DMA 读完后，finish_batches 用 Fused 链式读一次拉回 CQ + 载荷直入 HBM，32 组跨机 522 万次调用 0 错误！',
+        metrics: [['16.22 μs', '链式 submit_batches (快 3.4×)'], ['0% CPU', '计算端与存储端双端旁路 CPU'], ['7.92× / 8 盘', '99% 线性带宽扩展'], ['0 错误', '32 对跨机 5.22M 次 0 个 >5ms']]
+      },
+      en: {
+        title: 'Scene 4 · Pillar 4: Open-Source 0-CPU Chained RDMA-NVMe Engine (submit_batches → SSD → finish_batches)',
+        body: 'mflashkv_target.ko takes exclusive ownership of offline NVMe drives and exports 5 RDMA MRs per QP. Inside CUDA Graph, a single GPU warp calls submit_batches, posting 3 chained one-sided WRs (SQE Write → 8B PCIe Ordering Read → FENCE SQ-Tail Doorbell) and returning in 16.22 μs with 0 CPU & 0 GPU spin! While GPU computes layer l-1, SSDs DMA 4 KiB blocks autonomously; finish_batches then Fused-reads CQ + SGL payload directly into HBM.',
+        metrics: [['16.22 μs', 'Chained submit_batches (3.4×)'], ['0% CPU', 'Dual-Side CPU-Bypass Data Plane'], ['7.92× / 8 SSD', '99% Linear Bandwidth Scaling'], ['0 Errors', '5.22M Calls / 32 Pairs, 0 >5ms']]
+      }
+    },
+    {
+      zh: {
+        title: '第 5 幕 · 同屏流水线竞速：黑盒纠偏（Janus） vs. 模型-存储协同（MFlashKV）',
+        body: '观察上下两条实时流水线：上方 Janus 虽做了猜测预取，但每到达第 l 层都必须重跑精确索引，并因漏选块被迫停机同步等远端 SSD 补读（红色停顿块占 20.5%–23.4%，1,920 并发 TPOT 飙至 45.9 ms）；下方 MFlashKV 在 MoE(l-2) 并行算完索引、16.22 μs 异步触发 RDMA-NVMe、在 l-1 层全速计算的同时完成远端读取，第 l 层直接命中 HBM（停顿仅 0.2%，达成 53.8K tok/s @ 23.1 ms）！',
+        metrics: [['53.8K vs 35.7K', '1,920 并发吞吐领先 1.51×'], ['23.1 vs 45.9ms', 'P50 TPOT 暴降 49.7%'], ['0.2% vs 20.5%', 'SSD 读停顿压降 100×'], ['70.0 req/s', 'vs. Janus 42.9 req/s']]
+      },
+      en: {
+        title: 'Scene 5 · Live Pipeline Race: Black-Box Corrective Stall (Janus) vs. MFlashKV Zero-Stall Overlap',
+        body: 'Watch both timelines race simultaneously: Top (Janus) reaches layer l, must run a 2nd exact indexer pass, and stalls in red waiting on synchronous corrective remote SSD reads (20.5%–23.4% stall, 45.9 ms TPOT at 1,920 sessions). Bottom (MFlashKV) overlaps indexing inside MoE(l-2), fires 16.22 μs async RDMA-NVMe, overlaps remote SSD DMA across full layer l-1 compute, and hits HBM directly at layer l (0.2% stall, 53.8K tok/s @ 23.1 ms)!',
+        metrics: [['53.8K vs 35.7K', '1.51× Throughput @ 1,920 Sess'], ['23.1 vs 45.9ms', '49.7% Lower P50 TPOT'], ['0.2% vs 20.5%', '~100× Less Read Stall'], ['70.0 req/s', 'vs. Janus 42.9 req/s']]
+      }
+    }
+  ];
+
+  // ======================== CANVAS 60FPS ANIMATION ENGINE ========================
+  const canvas = document.getElementById('mflashCanvas');
+  const ctx = canvas.getContext('2d');
+  const W = 1120, H = 520;
+  let currentScene = 0;
+  let playing = true;
+  let autoAdvance = true;
+  let speed = 1.0;
+  let sceneTime = 0;
+  const SCENE_DUR = 9.5; // seconds per scene at 1x
+
+  function setupHiDPI() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  setupHiDPI();
+  window.addEventListener('resize', setupHiDPI);
+
+  function rrect(x, y, w, h, r, fill, stroke, lw) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1.5; ctx.stroke(); }
+  }
+  function txt(str, x, y, size, color, weight, align, font) {
+    ctx.fillStyle = color || '#e2e8f0';
+    ctx.font = (weight || '600') + ' ' + size + 'px ' + (font || '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif');
+    ctx.textAlign = align || 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(str, x, y);
+  }
+  function mono(str, x, y, size, color, weight, align) {
+    txt(str, x, y, size, color, weight || '700', align, 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace');
+  }
+  function arrow(x1, y1, x2, y2, color, lw, dashed) {
+    ctx.save();
+    ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = lw || 2;
+    if (dashed) ctx.setLineDash([6, 4]);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    ctx.setLineDash([]);
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    const hl = 8;
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - hl * Math.cos(ang - 0.42), y2 - hl * Math.sin(ang - 0.42));
+    ctx.lineTo(x2 - hl * Math.cos(ang + 0.42), y2 - hl * Math.sin(ang + 0.42));
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  function pulseDot(x, y, r, color) {
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, y, r + 5, 0, Math.PI * 2);
+    ctx.fillStyle = color.replace('1)', '0.24)'); ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = color; ctx.fill();
+    ctx.restore();
+  }
+  function drawGridBg() {
+    ctx.fillStyle = '#060b16';
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(148,163,184,0.06)';
+    ctx.lineWidth = 1;
+    for (let x = 40; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 40; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  }
+
+  // ---- SCENE 0: THE 3 INTERLOCKED WALLS ----
+  function drawScene0(p) {
+    const zh = lang === 'zh';
+    txt(zh ? 'SCENE 1 · 黑盒 SSD 卸载为何全部失败？（3T 模型 · 1M 上下文 · 1,700–4,000 并发 Agent）'
+           : 'SCENE 1 · Why Black-Box SSD Offloading Hits 3 Interlocked Walls (3T Model · 1M Context · 1,700–4,000 Sessions)',
+        28, 30, 15, '#f8fafc', '800');
+
+    // Top banner: Memory Cost Cliff
+    rrect(28, 52, 1064, 90, 12, 'rgba(15,23,42,0.9)', 'rgba(148,163,184,0.22)');
+    txt(zh ? '多轮 Agent KV 容量危机 (DeepSWE 5.48 GB/会话 → 总需 9.4–21.9 TB)' : 'Multi-Turn Agent KV Cliff (DeepSWE 5.48 GB/session → 9.4–21.9 TB Total)', 46, 74, 13, '#cbd5e1', '700');
+
+    // Animated fill bars for HBM, DRAM, SSD
+    const fillProg = Math.min(1, p * 1.8);
+    // HBM
+    rrect(46, 94, 240, 34, 7, 'rgba(248,113,113,0.12)', 'rgba(248,113,113,0.5)');
+    rrect(46, 94, 240 * fillProg, 34, 7, 'rgba(248,113,113,0.38)');
+    mono('GPU HBM ~$220/GB', 56, 111, 12, '#fecaca');
+    mono(zh ? '爆仓 OOM!' : 'OVERFLOW!', 278, 111, 11, '#fca5a5', '800', 'right');
+
+    // DRAM
+    rrect(310, 94, 330, 34, 7, 'rgba(251,191,36,0.12)', 'rgba(251,191,36,0.5)');
+    rrect(310, 94, 330 * fillProg, 34, 7, 'rgba(251,191,36,0.32)');
+    mono('Host DRAM $10–34/GB (4TB)', 320, 111, 12, '#fde68a');
+    mono('2.4×–5.5× OVER', 632, 111, 11, '#fbbf24', '800', 'right');
+
+    // SSD
+    rrect(664, 94, 410, 34, 7, 'rgba(52,211,153,0.12)', 'rgba(52,211,153,0.6)');
+    rrect(664, 94, 410 * Math.min(0.68, fillProg * 0.68), 34, 7, 'rgba(52,211,153,0.34)');
+    mono('Pooled NVMe SSD ~$1.25/GB (~176× cheaper)', 676, 111, 12, '#a7f3d0');
+
+    // 3 WALL CARDS
+    const cardY = 162, cardH = 330, cardW = 340, gap = 22;
+    const pulse = 0.55 + 0.45 * Math.sin(p * Math.PI * 6);
+
+    // WALL 1
+    let x = 28;
+    rrect(x, cardY, cardW, cardH, 14, 'rgba(17,28,51,0.95)', 'rgba(248,113,113,' + (0.35 + 0.35 * pulse) + ')', 2);
+    mono('WALL 1', x + 16, cardY + 24, 11, '#fca5a5');
+    txt(zh ? '远端小随机 I/O 与 CPU/GPU 争抢' : 'Remote Random I/O & Contention', x + 16, cardY + 46, 14.5, '#fff', '800');
+
+    // 4KiB sub-page waste visual
+    txt(zh ? '4 KiB NVMe 页内仅用 256B Token：' : '256B Token in 4 KiB NVMe Page:', x + 16, cardY + 78, 12, '#94a3b8');
+    rrect(x + 16, cardY + 94, 308, 30, 6, 'rgba(148,163,184,0.14)', 'rgba(248,113,113,0.45)');
+    rrect(x + 16, cardY + 94, 20, 30, 4, '#38bdf8');
+    mono('6.2%', x + 42, cardY + 109, 11, '#38bdf8');
+    mono(zh ? '93.8% 带宽白白浪费!' : '93.8% BANDWIDTH WASTED!', x + 195, cardY + 109, 11.5, '#f87171', '800', 'center');
+
+    // Serial vs Batched Latency
+    txt(zh ? 'RoCEv2 4KiB 随机读 P50 65.6 μs：' : 'RoCEv2 4KiB Random P50 = 65.6 μs:', x + 16, cardY + 148, 12, '#94a3b8');
+    const serW = 290 * Math.min(1, (p * 1.4) % 1.15);
+    rrect(x + 16, cardY + 164, 308, 22, 5, 'rgba(7,13,26,0.8)');
+    rrect(x + 16, cardY + 164, Math.min(304, serW), 22, 5, '#ef4444');
+    mono(zh ? '16 串行 = 802.1 μs ≈ 整层 Decode!' : '16 Serial = 802.1 μs ≈ Full Layer!', x + 24, cardY + 175, 11, '#fff');
+
+    // CPU burn + BaM GPU spin
+    rrect(x + 16, cardY + 204, 148, 108, 10, 'rgba(248,113,113,0.1)', 'rgba(248,113,113,0.4)');
+    mono('CPU fio Proxy', x + 90, cardY + 224, 11.5, '#fca5a5', '700', 'center');
+    mono('27.8–42.4', x + 90, cardY + 252, 19, '#f87171', '800', 'center');
+    txt(zh ? 'CPU 核烧干' : 'CPU Cores Burned', x + 90, cardY + 276, 11.5, '#cbd5e1', '600', 'center');
+    mono('20.6 MIOPS cap', x + 90, cardY + 296, 10.5, '#94a3b8', '600', 'center');
+
+    rrect(x + 176, cardY + 204, 148, 108, 10, 'rgba(251,191,36,0.1)', 'rgba(251,191,36,0.4)');
+    mono('BaM GPU Polling', x + 250, cardY + 224, 11.5, '#fde68a', '700', 'center');
+    // Spinning arc
+    ctx.save();
+    ctx.translate(x + 250, cardY + 260);
+    ctx.rotate(p * Math.PI * 10);
+    ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.arc(0, 0, 16, 0, Math.PI * 1.45); ctx.stroke();
+    ctx.restore();
+    txt(zh ? 'SM 自旋死等 CQ' : 'GPU Warps Spin-Wait', x + 250, cardY + 295, 11.5, '#fde68a', '600', 'center');
+
+    // WALL 2
+    x = 28 + cardW + gap;
+    rrect(x, cardY, cardW, cardH, 14, 'rgba(17,28,51,0.95)', 'rgba(251,191,36,0.55)', 2);
+    mono('WALL 2', x + 16, cardY + 24, 11, '#fde68a');
+    txt(zh ? '索引器反客为主：算力与 HBM 爆炸' : 'Indexer Compute & HBM Explosion', x + 16, cardY + 46, 14.5, '#fff', '800');
+
+    // Indexer compute share growing
+    txt(zh ? '1M Decode 索引打分耗时占比 (O(L²))：' : '1M Decode Indexer Compute Share:', x + 16, cardY + 78, 12, '#94a3b8');
+    const idxBars = [
+      { lbl: 'BS=2', pct: 0.16, col: '#38bdf8' },
+      { lbl: 'BS=64', pct: 0.56, col: '#fbbf24' },
+      { lbl: 'BS=128', pct: 0.63, col: '#f87171' }
+    ];
+    idxBars.forEach((b, i) => {
+      const by = cardY + 96 + i * 26;
+      mono(b.lbl, x + 16, by + 9, 11, '#cbd5e1');
+      rrect(x + 70, by, 210, 18, 5, 'rgba(7,13,26,0.8)');
+      rrect(x + 70, by, 210 * b.pct * Math.min(1, p * 2.2), 18, 5, b.col);
+      mono(Math.round(b.pct * 100) + '%', x + 288, by + 9, 11.5, b.col);
+    });
+
+    // HBM footprint inversion
+    rrect(x + 16, cardY + 182, 308, 54, 9, 'rgba(167,139,250,0.12)', 'rgba(167,139,250,0.45)');
+    mono('Unpooled FP4 Index = 4.78 GiB/req @ 1M', x + 26, cardY + 200, 11.5, '#ddd6fe');
+    txt(zh ? '占 HBM KV 空间 53%–95% (16K 主缓存仅 0.27 GiB)' : '53%–95% of HBM KV quota (16K main cache = 0.27 GiB)', x + 26, cardY + 221, 11.5, '#cbd5e1');
+
+    // Naive AvgPool crash
+    rrect(x + 16, cardY + 248, 308, 64, 9, 'rgba(248,113,113,0.12)', 'rgba(248,113,113,0.45)');
+    txt(zh ? '暴力 4× AvgPool 压缩 → RULER-32K MK 崩塌' : 'Naive 4× AvgPool → RULER-32K MK Crash', x + 26, cardY + 268, 12, '#fecaca', '700');
+    mono('81.8%  ──▶  28.2% (-53.6 pts!)', x + 26, cardY + 292, 14, '#f87171', '800');
+
+    // WALL 3
+    x = 28 + (cardW + gap) * 2;
+    rrect(x, cardY, cardW, cardH, 14, 'rgba(17,28,51,0.95)', 'rgba(248,113,113,' + (0.4 + 0.4 * pulse) + ')', 2);
+    mono('WALL 3', x + 16, cardY + 24, 11, '#fca5a5');
+    txt(zh ? '黑盒前瞻“精度-停顿”死循环 (Janus)' : 'Lookahead-Accuracy Dilemma (Janus)', x + 16, cardY + 46, 14.5, '#fff', '800');
+
+    // Miss rate box
+    txt(zh ? '未适应早期隐状态 Top-k 漏选率：' : 'Unadapted Early Lookahead Miss Rate:', x + 16, cardY + 78, 12, '#94a3b8');
+    rrect(x + 16, cardY + 94, 308, 52, 8, 'rgba(7,13,26,0.75)', 'rgba(148,163,184,0.2)');
+    mono('Median Miss: 12.4%(1-A) · 16.0%(2-M) · 18.0%(2-A)', x + 24, cardY + 111, 10.5, '#fbbf24');
+    mono(zh ? '最差层漏选率高达 47%–54%!' : 'Worst-Layer Miss Rate: 47%–54%!', x + 24, cardY + 131, 11.5, '#f87171');
+
+    // Branch A vs Branch B
+    rrect(x + 16, cardY + 162, 308, 60, 9, 'rgba(251,191,36,0.1)', 'rgba(251,191,36,0.4)');
+    txt(zh ? '选项 A：硬用未适应选块（不补读）' : 'Choice A: Consume Unadapted Picks', x + 26, cardY + 181, 12, '#fde68a', '700');
+    mono('RULER-32K MK: 81.8% → 70.0% (Drop!)', x + 26, cardY + 204, 12, '#fbbf24');
+
+    rrect(x + 16, cardY + 234, 308, 78, 9, 'rgba(248,113,113,0.18)', 'rgba(248,113,113,0.75)', 2);
+    txt(zh ? '选项 B：二次精确索引 + 补读纠偏 (Janus)' : 'Choice B: 2nd Exact Pass + Corrective Read', x + 26, cardY + 253, 12, '#fecaca', '700');
+    mono('20.5% – 23.4% READ STALL', x + 26, cardY + 276, 13.5, '#f87171', '800');
+    mono(zh ? '单步耗时劣化 1.37× – 1.64×' : '1.37× – 1.64× Slower Step Time', x + 26, cardY + 297, 11.5, '#fca5a5');
+  }
+
+  // ---- SCENE 1: PILLAR 1 & 2 (2-M LOOKAHEAD + 4:1 SOFTMAX-FP4) ----
+  function drawScene1(p) {
+    const zh = lang === 'zh';
+    txt(zh ? 'SCENE 2 · 支柱一 & 二：2-M 两层前瞻（早期选块即终局）+ 4:1 Softmax-FP4 索引压缩（14.2×）'
+           : 'SCENE 2 · Pillars 1 & 2: 2-M Lookahead (Early Selection Final) + 4:1 Softmax-FP4 Compression (14.2×)',
+        28, 30, 15, '#f8fafc', '800');
+
+    // LEFT HALF: 2-M LOOKAHEAD OVERLAP DIAGRAM
+    rrect(28, 56, 620, 442, 14, 'rgba(15,23,42,0.9)', 'rgba(56,189,248,0.35)');
+    mono('PILLAR 1 · 2-M PRE-MOE LOOKAHEAD (1.5-LAYER WINDOW)', 46, 80, 11.5, '#38bdf8');
+
+    // Layer blocks
+    const layers = [
+      { id: 'l-2', x: 52, y: 112, w: 170, h: 112, col: '#38bdf8', sub1: 'Attn(l-2)', sub2: 'MoE(l-2) All-to-All' },
+      { id: 'l-1', x: 254, y: 112, w: 170, h: 112, col: '#60a5fa', sub1: 'Attn(l-1)', sub2: 'MoE(l-1) Compute' },
+      { id: 'l',   x: 456, y: 112, w: 170, h: 112, col: '#34d399', sub1: 'Main Attn(l)', sub2: 'Direct HBM Hit!' }
+    ];
+    layers.forEach((L, idx) => {
+      rrect(L.x, L.y, L.w, L.h, 11, 'rgba(24,39,68,0.85)', L.col, 1.8);
+      mono('Layer ' + L.id, L.x + L.w/2, L.y + 22, 13, '#fff', '800', 'center');
+      rrect(L.x + 12, L.y + 40, L.w - 24, 28, 6, 'rgba(7,13,26,0.75)', 'rgba(148,163,184,0.28)');
+      mono(L.sub1, L.x + L.w/2, L.y + 54, 11, '#cbd5e1', '600', 'center');
+      rrect(L.x + 12, L.y + 74, L.w - 24, 28, 6, 'rgba(7,13,26,0.75)', idx === 2 ? 'rgba(52,211,153,0.6)' : 'rgba(148,163,184,0.28)');
+      mono(L.sub2, L.x + L.w/2, L.y + 88, 10.5, idx === 2 ? '#34d399' : '#94a3b8', '700', 'center');
+      if (idx < 2) arrow(L.x + L.w + 2, L.y + 56, layers[idx+1].x - 4, L.y + 56, '#94a3b8', 2);
+    });
+
+    // Tap point sg(x_pre[l-2])
+    const tapX = 137, tapY = 224;
+    pulseDot(tapX, tapY, 6, 'rgba(251,191,36,1)');
+    mono('sg(x_pre[l-2])', tapX, 246, 11.5, '#fbbf24', '800', 'center');
+    txt(zh ? '余弦相似度 0.85–0.90+' : 'Cosine Sim 0.85–0.90+', tapX, 264, 11, '#fde68a', '600', 'center');
+
+    // Parallel Indexer Box under MoE(l-2)
+    rrect(52, 284, 184, 82, 10, 'rgba(251,191,36,0.14)', '#fbbf24', 1.8);
+    mono('Layer l Index Branch', 144, 304, 12, '#fde68a', '800', 'center');
+    mono('H_I=16 Q · 1 K · d=128', 144, 324, 10.5, '#cbd5e1', '600', 'center');
+    mono('Top-k=128 · T_sel ≤ T_MoE', 144, 346, 11, '#fbbf24', '700', 'center');
+    arrow(tapX, 270, 144, 282, '#fbbf24', 2);
+
+    // Async RDMA-NVMe Fetch Box under Layer l-1
+    rrect(254, 284, 184, 82, 10, 'rgba(56,189,248,0.14)', '#38bdf8', 1.8);
+    mono('Async Remote NVMe Read', 346, 304, 12, '#7dd3fc', '800', 'center');
+    mono('0 CPU · 0 GPU Spin', 346, 324, 11, '#cbd5e1', '600', 'center');
+    mono('T_fetch ≤ T_layer(l-1)', 346, 346, 11, '#38bdf8', '700', 'center');
+    arrow(238, 325, 252, 325, '#38bdf8', 2);
+
+    // Arrow up into Layer l Main Attention!
+    arrow(438, 325, 540, 325, '#34d399', 2.2);
+    arrow(540, 325, 540, 228, '#34d399', 2.2);
+    rrect(462, 336, 164, 30, 7, 'rgba(52,211,153,0.18)', '#34d399');
+    mono(zh ? '零二次索引 · 零补读' : '0 2nd Pass · 0 Stall', 544, 351, 11, '#a7f3d0', '800', 'center');
+
+    // Animated signal packet traversing the lookahead path!
+    const seg = (p * 1.25) % 1;
+    let px, py, pcol;
+    if (seg < 0.25) {
+      const t = seg / 0.25;
+      px = tapX; py = tapY + t * (325 - tapY); pcol = 'rgba(251,191,36,1)';
+    } else if (seg < 0.72) {
+      const t = (seg - 0.25) / 0.47;
+      px = 144 + t * (540 - 144); py = 325; pcol = 'rgba(56,189,248,1)';
+    } else {
+      const t = (seg - 0.72) / 0.28;
+      px = 540; py = 325 - t * (325 - 170); pcol = 'rgba(52,211,153,1)';
+    }
+    pulseDot(px, py, 7, pcol);
+
+    // KL Adaptation Box at bottom-left
+    rrect(52, 386, 574, 94, 10, 'rgba(52,211,153,0.08)', 'rgba(52,211,153,0.38)');
+    txt(zh ? '两阶段中训适应 (~420B Tokens · 止梯度隔离 + Main Branch KL 蒸馏 · 零 LR 重置)'
+           : 'Two-Stage Mid-Training Adaptation (~420B Tokens · Stop-Grad + KL Distillation · Zero LR Reset)', 68, 408, 12, '#a7f3d0', '700');
+    mono('DeepSWE (Post-SFT): 40.22% → 43.48% (+3.26 pts)', 68, 434, 12.5, '#34d399', '800');
+    mono('AIME: 87.39% → 88.52%   |   MMMU-Pro: 73.86% → 73.37%   |   Layers 0–1 HBM Resident', 68, 458, 11.5, '#cbd5e1', '600');
+
+    // RIGHT HALF: PILLAR 2 — 4:1 LEARNED SOFTMAX POOL + FP4
+    rrect(666, 56, 426, 442, 14, 'rgba(15,23,42,0.9)', 'rgba(167,139,250,0.45)');
+    mono('PILLAR 2 · 4:1 LEARNED SOFTMAX POOL + FP4', 684, 80, 11.5, '#c4b5fd');
+
+    // 4 consecutive keys with 1 salient needle key (k2)
+    txt(zh ? '连续 4 个索引 Key（k₂ 为高信息量关键针）：' : '4 Consecutive Index Keys (k₂ = Salient Needle):', 684, 106, 12, '#cbd5e1');
+    const weights = [0.05, 0.04, 0.86, 0.05];
+    const focusAnim = Math.min(1, p * 2.2);
+    for (let i = 0; i < 4; i++) {
+      const kx = 684 + i * 98;
+      const isSalient = i === 2;
+      rrect(kx, 122, 86, 62, 8, isSalient ? 'rgba(251,191,36,0.22)' : 'rgba(30,41,59,0.85)', isSalient ? '#fbbf24' : 'rgba(148,163,184,0.3)', isSalient ? 2 : 1.2);
+      mono('k_' + i, kx + 43, 142, 12.5, isSalient ? '#fef08a' : '#94a3b8', '800', 'center');
+      mono('w=' + (weights[i] * focusAnim).toFixed(2), kx + 43, 166, 11, isSalient ? '#fbbf24' : '#64748b', '700', 'center');
+      arrow(kx + 43, 186, 879, 224, isSalient ? '#fbbf24' : 'rgba(148,163,184,0.35)', isSalient ? 2.6 : 1.2);
+    }
+
+    // Learnable probe box
+    rrect(728, 226, 302, 54, 10, 'rgba(167,139,250,0.2)', '#a78bfa', 1.8);
+    mono('Probe q_hat_l · Softmax Pool → FP4', 879, 245, 12, '#ede9fe', '800', 'center');
+    txt(zh ? '保留关键针信息（绝不稀释！）→ 18 B/token/layer' : 'Preserves salient needle (no dilution!) → 18 B/tok/layer', 879, 266, 11, '#ddd6fe', '600', 'center');
+
+    // Compression Comparison Bars (16-token block)
+    txt(zh ? '16-Token 物理块索引显存对比（14.2× 缩减）：' : '16-Token Block Index Footprint (14.2× Reduction):', 684, 308, 12, '#cbd5e1', '700');
+    const cbars = [
+      { lbl: 'FP16 Index', bytes: '4,096 B', w: 310, col: '#f87171' },
+      { lbl: 'Unpooled FP4', bytes: '1,152 B', w: 87, col: '#fbbf24' },
+      { lbl: 'MFlashKV 4:1 FP4', bytes: '288 B (14.2×)', w: 22, col: '#34d399' }
+    ];
+    cbars.forEach((b, i) => {
+      const by = 328 + i * 38;
+      mono(b.lbl, 684, by + 11, 11, '#cbd5e1');
+      rrect(798, by, 280, 22, 5, 'rgba(7,13,26,0.85)');
+      const bw = Math.max(14, (b.w / 310) * 276 * Math.min(1, p * 2.0));
+      rrect(798, by, bw, 22, 5, b.col);
+      mono(b.bytes, 798 + bw + 8, by + 11, 11, b.col);
+    });
+
+    // Bottom badge
+    rrect(684, 444, 390, 36, 8, 'rgba(52,211,153,0.14)', 'rgba(52,211,153,0.5)');
+    txt(zh ? '结果：1M 全量历史索引 100% 常驻 HBM，扫库快 4×' : 'Result: 1M Full-History Index 100% HBM-Resident & 4× Faster', 879, 462, 12, '#a7f3d0', '700', 'center');
+  }
+
+  // ---- SCENE 2: PILLAR 3 (4 KiB PAGE ALIGN + GLOBAL EXACT-LRU + WARM-UP) ----
+  function drawScene2(p) {
+    const zh = lang === 'zh';
+    txt(zh ? 'SCENE 3 · 支柱三：4 KiB 物理页对齐 Shared-KV + 单一全局 Exact-LRU + Prefill 尾部预热'
+           : 'SCENE 3 · Pillar 3: 4 KiB Page-Aligned Shared-KV + Global Exact-LRU + Prefill Tail Warm-Up',
+        28, 30, 15, '#f8fafc', '800');
+
+    // TOP PANEL: 4 KiB NVMe Physical Page Exact Packing
+    rrect(28, 54, 1064, 156, 14, 'rgba(15,23,42,0.9)', 'rgba(52,211,153,0.45)');
+    mono('SHARED-KV MQA (128 Q HEADS → 1×256B FP8: 64B RoPE K + 192B V)  =  EXACT 4,096 B NVMe PAGE', 46, 78, 12, '#34d399');
+
+    // Draw 16 token slots filling up sequentially
+    const filled = Math.min(16, Math.floor(((p * 1.8) % 1.25) * 16) + 1);
+    const slotW = 60, startX = 46;
+    for (let i = 0; i < 16; i++) {
+      const sx = startX + i * 64;
+      const on = i < filled;
+      rrect(sx, 100, slotW, 64, 7, on ? 'rgba(52,211,153,0.2)' : 'rgba(30,41,59,0.5)', on ? '#34d399' : 'rgba(148,163,184,0.2)', on ? 1.6 : 1);
+      if (on) {
+        rrect(sx + 4, 106, slotW - 8, 16, 3, 'rgba(56,189,248,0.45)');
+        mono('K 64B', sx + slotW/2, 114, 9, '#e0f2fe', '700', 'center');
+        rrect(sx + 4, 126, slotW - 8, 32, 3, 'rgba(52,211,153,0.45)');
+        mono('V 192B', sx + slotW/2, 142, 9, '#ecfdf5', '700', 'center');
+      } else {
+        mono('T' + i, sx + slotW/2, 132, 10, '#64748b', '600', 'center');
+      }
+    }
+    mono(zh ? '16 Tokens × 256 B = 4,096 B (1×4 KiB NVMe 物理页 · 0% 亚页放大 · 对比传统单 Token 节省 93.8% 带宽!)'
+            : '16 Tokens × 256 B = 4,096 B (Exact 1×4 KiB NVMe Page · 0% Sub-Page Waste vs. 93.8% Naive Waste!)',
+         46, 186, 12, '#a7f3d0', '700');
+
+    // BOTTOM-LEFT: Global Exact-LRU Pool
+    rrect(28, 228, 548, 270, 14, 'rgba(15,23,42,0.9)', 'rgba(56,189,248,0.4)');
+    mono('GLOBAL UNPARTITIONED EXACT-LRU HBM POOL (CUDA GRAPH NATIVE)', 46, 252, 11.5, '#38bdf8');
+    txt(zh ? '256 槽位冷→热连续描述符（无指针追踪 · O(1) 世代失效 · 3 环块表）' : '256-Slot Cold→Hot Descriptors (No Pointer Chasing · O(1) Gen Invalidation)', 46, 274, 12, '#94a3b8');
+
+    // Cold to Hot sliding slots
+    const shift = Math.floor(p * 12) % 12;
+    for (let i = 0; i < 12; i++) {
+      const bx = 46 + i * 42;
+      const heat = (i + shift) % 12;
+      const ratio = i / 11;
+      const col = ratio < 0.3 ? 'rgba(100,116,139,0.45)' : ratio < 0.7 ? 'rgba(56,189,248,0.45)' : 'rgba(52,211,153,0.65)';
+      rrect(bx, 294, 36, 44, 6, col, ratio > 0.7 ? '#34d399' : 'rgba(148,163,184,0.3)');
+      mono('L' + ((heat * 5 + 3) % 68), bx + 18, 316, 10, '#fff', '700', 'center');
+    }
+    mono('COLD (Evict First)', 46, 352, 10.5, '#94a3b8');
+    mono('HOT (L5–L8 & L64 Protected)', 546, 352, 10.5, '#34d399', '700', 'right');
+
+    // 3-Stage GPU Planner
+    const stages = ['1. Resolve', '2. Access', '3. Emit'];
+    stages.forEach((st, i) => {
+      const sx = 46 + i * 174;
+      const active = Math.floor(p * 6) % 3 === i;
+      rrect(sx, 374, 152, 42, 8, active ? 'rgba(56,189,248,0.25)' : 'rgba(30,41,59,0.7)', active ? '#38bdf8' : 'rgba(148,163,184,0.25)', active ? 2 : 1);
+      mono(st, sx + 76, 395, 12, active ? '#fff' : '#cbd5e1', '700', 'center');
+      if (i < 2) arrow(sx + 154, 395, sx + 172, 395, '#38bdf8', 1.8);
+    });
+
+    rrect(46, 434, 510, 46, 9, 'rgba(52,211,153,0.12)', 'rgba(52,211,153,0.4)');
+    mono(zh ? '最差层命中率 (L5–L8 & L64): 85.2% → 89.3%  |  最忙层 SSD 读 -30%'
+            : 'Worst-Layer Hit (L5–L8 & L64): 85.2% → 89.3%  |  Busiest-Layer SSD Reads -30%', 301, 457, 11.5, '#a7f3d0', '800', 'center');
+
+    // BOTTOM-RIGHT: Prefill Tail Warm-Up
+    rrect(594, 228, 498, 270, 14, 'rgba(15,23,42,0.9)', 'rgba(251,191,36,0.42)');
+    mono('PREFILL TAIL WARM-UP (GPU-TO-GPU RDMA PRELOAD)', 612, 252, 11.5, '#fbbf24');
+    txt(zh ? 'atomicMax 采集末尾 min(L_ext, 512) Token 热点块（上限 512 MiB/req）' : 'atomicMax records trailing min(L_ext, 512) hot blocks (≤512 MiB/req)', 612, 274, 12, '#94a3b8');
+
+    // Animated RDMA transfer from Prefill GPU to Decode GPU
+    rrect(612, 296, 152, 64, 9, 'rgba(251,191,36,0.15)', '#fbbf24');
+    mono('Prefill GPU', 688, 316, 12, '#fde68a', '800', 'center');
+    mono('Tail 512 Tokens', 688, 338, 10.5, '#cbd5e1', '600', 'center');
+
+    rrect(920, 296, 152, 64, 9, 'rgba(52,211,153,0.15)', '#34d399');
+    mono('Decode GPU HBM', 996, 316, 12, '#a7f3d0', '800', 'center');
+    mono('Ready @ Step 1', 996, 338, 10.5, '#cbd5e1', '600', 'center');
+
+    arrow(766, 328, 916, 328, '#fbbf24', 2.4, true);
+    const rdmaX = 772 + ((p * 2.2) % 1) * 138;
+    pulseDot(rdmaX, 328, 6, 'rgba(251,191,36,1)');
+    mono('GPU-RDMA', 842, 310, 10.5, '#fde68a', '700', 'center');
+
+    // Step-1 / Step-2 Hit Rate Gauges
+    const prog = Math.min(1, p * 2);
+    txt(zh ? 'Decode Step-1 HBM 命中率：' : 'Decode Step-1 HBM Hit Rate:', 612, 392, 12, '#cbd5e1');
+    rrect(795, 381, 220, 22, 6, 'rgba(7,13,26,0.85)');
+    rrect(795, 381, 220 * 0.84 * prog, 22, 6, '#34d399');
+    mono('0% → 84%', 1022, 392, 11.5, '#34d399', '800');
+
+    txt(zh ? 'Decode Step-2 HBM 命中率：' : 'Decode Step-2 HBM Hit Rate:', 612, 424, 12, '#cbd5e1');
+    rrect(795, 413, 220, 22, 6, 'rgba(7,13,26,0.85)');
+    rrect(795, 413, 220 * 0.90 * prog, 22, 6, '#38bdf8');
+    mono('90%', 1022, 424, 11.5, '#38bdf8', '800');
+
+    rrect(612, 448, 460, 32, 8, 'rgba(251,191,36,0.12)', 'rgba(251,191,36,0.4)');
+    mono(zh ? '全 Decode 阶段远端 SSD 读流量再降 25%' : 'Total Decode-Phase SSD Traffic Reduced by 25%', 842, 464, 12, '#fde68a', '800', 'center');
+  }
+
+  // ---- SCENE 3: PILLAR 4 (0-CPU CHAINED RDMA-NVMe ENGINE) ----
+  function drawScene3(p) {
+    const zh = lang === 'zh';
+    txt(zh ? 'SCENE 4 · 支柱四：开源 0-CPU GPU 直驱跨节点 RDMA-NVMe 引擎（MiniMax-AI/MFlashKV, MIT）'
+           : 'SCENE 4 · Pillar 4: Open-Source 0-CPU GPU-Driven Cross-Node RDMA-NVMe Engine (MIT)',
+        28, 30, 15, '#f8fafc', '800');
+
+    // Compute Node Box
+    rrect(28, 56, 360, 442, 14, 'rgba(15,23,42,0.92)', 'rgba(56,189,248,0.45)');
+    mono(zh ? '计算节点 (COMPUTE NODE)' : 'COMPUTE NODE', 46, 78, 11.5, '#38bdf8');
+
+    // Host CPU (DIMMED 0%!)
+    rrect(46, 96, 324, 44, 8, 'rgba(30,41,59,0.45)', 'rgba(148,163,184,0.2)');
+    mono('Host CPU: 0% Data-Plane Involvement', 208, 118, 11.5, '#64748b', '700', 'center');
+
+    // GPU Box
+    rrect(46, 156, 324, 240, 12, 'rgba(24,39,68,0.9)', '#38bdf8', 2);
+    mono('GPU (SM90+ DOCA GPUNetIO / Ascend 950)', 208, 178, 11, '#7dd3fc', '800', 'center');
+    txt(zh ? 'CUDA Graph / ACL Graph 无缝捕获' : 'Captured inside CUDA Graph / ACL Graph', 208, 198, 11.5, '#cbd5e1', '600', 'center');
+
+    // Phase state (0..0.33 submit, 0.33..0.68 autonomous SSD DMA + GPU Layer l-1, 0.68..1.0 finish)
+    const phase = p < 0.33 ? 0 : (p < 0.68 ? 1 : 2);
+
+    rrect(62, 218, 292, 50, 8, phase === 0 ? 'rgba(251,191,36,0.24)' : 'rgba(7,13,26,0.75)', phase === 0 ? '#fbbf24' : 'rgba(148,163,184,0.25)', phase === 0 ? 2 : 1);
+    mono('1. submit_batches (1 Warp/Link)', 208, 236, 11.5, phase === 0 ? '#fef08a' : '#94a3b8', '800', 'center');
+    mono('16.22 μs (3.4× faster · 0 Spin!)', 208, 254, 10.5, phase === 0 ? '#fbbf24' : '#64748b', '700', 'center');
+
+    rrect(62, 278, 292, 46, 8, phase === 1 ? 'rgba(52,211,153,0.24)' : 'rgba(7,13,26,0.75)', phase === 1 ? '#34d399' : 'rgba(148,163,184,0.25)', phase === 1 ? 2 : 1);
+    mono(zh ? 'GPU 立即释放 → 全速计算 Layer l-1' : 'GPU Freed → Computing Layer l-1', 208, 301, 11.5, phase === 1 ? '#a7f3d0' : '#94a3b8', '800', 'center');
+
+    rrect(62, 334, 292, 50, 8, phase === 2 ? 'rgba(56,189,248,0.26)' : 'rgba(7,13,26,0.75)', phase === 2 ? '#38bdf8' : 'rgba(148,163,184,0.25)', phase === 2 ? 2 : 1);
+    mono('2. finish_batches (Fused Mode)', 208, 352, 11.5, phase === 2 ? '#e0f2fe' : '#94a3b8', '800', 'center');
+    mono('Chained CQ + SGL Read → HBM (-1 RTT)', 208, 370, 10.5, phase === 2 ? '#38bdf8' : '#64748b', '700', 'center');
+
+    // HBM destination slot
+    rrect(46, 410, 324, 72, 10, phase === 2 ? 'rgba(52,211,153,0.18)' : 'rgba(7,13,26,0.75)', '#34d399');
+    mono('Reserved HBM KV Slots (Layer l)', 208, 434, 12, '#a7f3d0', '800', 'center');
+    mono(phase === 2 ? (zh ? '4 KiB KV 页零拷贝直达 HBM ✓' : '4 KiB KV Pages Landed in HBM ✓') : 'CID / Phase / Status Ready', 208, 458, 11, '#34d399', '700', 'center');
+
+    // FABRIC MIDDLE ZONE (RoCEv2 / IB)
+    rrect(406, 56, 260, 442, 14, 'rgba(7,13,26,0.7)', 'rgba(148,163,184,0.2)');
+    mono('RoCEv2 / InfiniBand RDMA', 536, 78, 11.5, '#cbd5e1', '800', 'center');
+    mono(zh ? '单次链式单边 RDMA WRs' : 'Chained One-Sided RDMA WRs', 536, 100, 10.5, '#94a3b8', '600', 'center');
+
+    // 3 Chained WRs visualization (Phase 0)
+    const wrs = [
+      { y: 150, lbl: '(a) Unsignaled RDMA Write', sub: '64B NVMe SQEs → SQ MR', col: '#fbbf24' },
+      { y: 214, lbl: '(b) Unsignaled 8B RDMA Read', sub: 'SQ Ordering Barrier (PCIe)', col: '#a78bfa' },
+      { y: 278, lbl: '(c) FENCE RDMA Write (4B)', sub: 'MLX5_WQE_CTRL_FENCE → DB', col: '#38bdf8' }
+    ];
+    wrs.forEach((w, i) => {
+      const lit = phase === 0;
+      rrect(420, w.y, 232, 50, 8, lit ? 'rgba(30,41,59,0.95)' : 'rgba(15,23,42,0.5)', lit ? w.col : 'rgba(148,163,184,0.18)', lit ? 1.8 : 1);
+      mono(w.lbl, 536, w.y + 17, 10.5, lit ? w.col : '#64748b', '800', 'center');
+      mono(w.sub, 536, w.y + 35, 10, lit ? '#e2e8f0' : '#475569', '600', 'center');
+    });
+
+    // Return Fused Read Box (Phase 2)
+    rrect(420, 366, 232, 66, 8, phase === 2 ? 'rgba(52,211,153,0.2)' : 'rgba(15,23,42,0.5)', phase === 2 ? '#34d399' : 'rgba(148,163,184,0.18)', phase === 2 ? 2 : 1);
+    mono('◀ Fused Chained RDMA Read', 536, 388, 11, phase === 2 ? '#a7f3d0' : '#64748b', '800', 'center');
+    mono('CQ Snapshot + SGL 4 KiB Pages', 536, 408, 10.5, phase === 2 ? '#e2e8f0' : '#475569', '600', 'center');
+
+    // Animated RDMA packets flying across fabric!
+    if (phase === 0) {
+      const t = p / 0.33;
+      const py = 175 + Math.floor(t * 3) * 64;
+      const px = 388 + ((t * 3) % 1) * 294;
+      pulseDot(px, py, 7, 'rgba(251,191,36,1)');
+    } else if (phase === 2) {
+      const t = (p - 0.68) / 0.32;
+      const px = 682 - t * 294;
+      pulseDot(px, 398, 7, 'rgba(52,211,153,1)');
+    }
+
+    // Storage Node Box
+    rrect(684, 56, 408, 442, 14, 'rgba(15,23,42,0.92)', 'rgba(52,211,153,0.45)');
+    mono(zh ? '存储节点 (STORAGE TARGET · mflashkv_target.ko)' : 'STORAGE NODE (mflashkv_target.ko)', 702, 78, 11.5, '#34d399');
+
+    // Storage CPU (DIMMED 0%!)
+    rrect(702, 96, 372, 44, 8, 'rgba(30,41,59,0.45)', 'rgba(148,163,184,0.2)');
+    mono('Storage CPU: 0% Per-I/O Work (No Interrupts)', 888, 118, 11.5, '#64748b', '700', 'center');
+
+    // 5 Exported RDMA Memory Regions
+    rrect(702, 154, 372, 166, 10, 'rgba(24,39,68,0.85)', 'rgba(56,189,248,0.4)');
+    mono('5 Exported RDMA Memory Regions (per NVMe QP)', 888, 174, 11, '#7dd3fc', '800', 'center');
+    const mrs = [
+      { n: '1. NVMe SQ', x: 716, y: 192, w: 164, hi: phase === 0 },
+      { n: '2. NVMe CQ', x: 896, y: 192, w: 164, hi: phase >= 1 },
+      { n: '3. 4KiB Staging (DRAM/HBM)', x: 716, y: 234, w: 344, hi: phase >= 1 },
+      { n: '4. 4B SQ-Tail DB', x: 716, y: 276, w: 164, hi: phase === 0 },
+      { n: '5. 4B CQ-Head DB', x: 896, y: 276, w: 164, hi: phase === 2 }
+    ];
+    mrs.forEach(m => {
+      rrect(m.x, m.y, m.w, 32, 6, m.hi ? 'rgba(56,189,248,0.24)' : 'rgba(7,13,26,0.75)', m.hi ? '#38bdf8' : 'rgba(148,163,184,0.22)');
+      mono(m.n, m.x + m.w/2, m.y + 16, 10.5, m.hi ? '#fff' : '#94a3b8', '700', 'center');
+    });
+
+    // Offline Exclusive NVMe SSDs
+    rrect(702, 336, 372, 146, 12, phase === 1 ? 'rgba(52,211,153,0.2)' : 'rgba(7,13,26,0.85)', phase === 1 ? '#34d399' : 'rgba(52,211,153,0.35)', phase === 1 ? 2.2 : 1.5);
+    mono('Exclusive Offline NVMe SSD Pool', 888, 360, 12.5, '#34d399', '800', 'center');
+    mono('Up to 160 QPs · Depth 256–2048 · WRR QoS (High Read / Low FUA)', 888, 382, 10, '#cbd5e1', '600', 'center');
+
+    // Animated DMA bars when Phase 1
+    if (phase === 1) {
+      const dmaT = (p - 0.33) / 0.35;
+      for (let i = 0; i < 4; i++) {
+        const dx = 720 + i * 86;
+        const fill = Math.min(1, Math.max(0, dmaT * 1.4 - i * 0.12));
+        rrect(dx, 402, 74, 34, 6, 'rgba(7,13,26,0.9)', '#34d399');
+        rrect(dx + 2, 404, 70 * fill, 30, 5, 'rgba(52,211,153,0.55)');
+        mono('SSD #' + i, dx + 37, 419, 10.5, '#fff', '800', 'center');
+      }
+      mono(zh ? 'NVMe 自主并发读取 4 KiB 页 → DMA 写入 Staging + CQ...' : 'NVMe Autonomous DMA → Staging Slots + CQ...', 888, 458, 11, '#a7f3d0', '800', 'center');
+    } else {
+      mono('7.92× / 8 SSDs (99% Linear)  ·  5.22M Calls = 0 Errors', 888, 428, 11.5, '#94a3b8', '700', 'center');
+      mono(zh ? '硬件展望：NIC 直挂 4×x4 NVMe（单机 32 盘旁路 CPU Root Complex）' : 'Outlook: NIC-Attached SSDs (32 SSDs/8-GPU, bypassing CPU Root)', 888, 456, 10.5, '#7dd3fc', '600', 'center');
+    }
+  }
+
+  // ---- SCENE 4: SIDE-BY-SIDE PIPELINE RACE (JANUS vs MFlashKV) ----
+  function drawScene4(p) {
+    const zh = lang === 'zh';
+    txt(zh ? 'SCENE 5 · 实时同屏流水线竞速：黑盒纠偏（Janus） vs. 1.5 层全异步协同（MFlashKV）'
+           : 'SCENE 5 · Side-by-Side Pipeline Race: Black-Box Corrective Stall (Janus) vs. MFlashKV Async Overlap',
+        28, 30, 15, '#f8fafc', '800');
+
+    const trackX = 48, trackW = 1024;
+    const playhead = Math.min(1, p * 1.06);
+    const curX = trackX + playhead * trackW;
+
+    // ---- TOP TRACK: JANUS (1.5x slower, big red stall blocks) ----
+    rrect(28, 56, 1064, 198, 14, 'rgba(15,23,42,0.92)', 'rgba(248,113,113,0.45)');
+    mono('JANUS (BLACK-BOX SPECULATIVE + CORRECTIVE READS)', 48, 80, 12.5, '#f87171', '800');
+    mono(zh ? '1,920 并发实测：35.7K tok/s · P50 TPOT 45.9 ms · 20.5%–23.4% 读停顿'
+            : '1,920 Sessions: 35.7K tok/s · P50 TPOT 45.9 ms · 20.5%–23.4% Read Stall', 1072, 80, 11.5, '#fca5a5', '700', 'right');
+
+    const jBlocks = [
+      { s: 0.00, e: 0.19, lbl: 'Layer l-2', col: '#475569', stall: false },
+      { s: 0.19, e: 0.38, lbl: 'Layer l-1', col: '#475569', stall: false },
+      { s: 0.38, e: 0.48, lbl: '2nd Exact Idx', col: '#d97706', stall: true },
+      { s: 0.48, e: 0.67, lbl: 'STALL: Corrective SSD Read!', col: '#dc2626', stall: true },
+      { s: 0.67, e: 0.86, lbl: 'Layer l Main', col: '#475569', stall: false },
+      { s: 0.86, e: 1.00, lbl: '2nd Idx + STALL...', col: '#dc2626', stall: true }
+    ];
+    jBlocks.forEach(b => {
+      const bx = trackX + b.s * trackW;
+      const bw = (b.e - b.s) * trackW - 4;
+      const vis = Math.max(0, Math.min(1, (playhead - b.s) / (b.e - b.s)));
+      rrect(bx, 104, bw, 56, 8, 'rgba(30,41,59,0.55)', b.stall ? 'rgba(248,113,113,0.6)' : 'rgba(148,163,184,0.2)');
+      if (vis > 0) rrect(bx, 104, bw * vis, 56, 8, b.col);
+      mono(b.lbl, bx + bw/2, 132, 11, '#fff', '800', 'center');
+    });
+
+    // Janus status callout
+    const janusStalled = (playhead >= 0.38 && playhead <= 0.67) || playhead >= 0.86;
+    rrect(48, 178, 1024, 56, 9, janusStalled ? 'rgba(220,38,38,0.24)' : 'rgba(30,41,59,0.6)', janusStalled ? '#ef4444' : 'rgba(148,163,184,0.2)');
+    txt(janusStalled
+        ? (zh ? '⚠ GPU 停机阻塞中！黑盒预取漏选 16%–54% 块，必须同步等待远端 SSD 补读纠偏...' : '⚠ GPU STALLED! Unadapted prefetch missed 16%–54% blocks; waiting on synchronous corrective SSD reads...')
+        : (zh ? 'Janus 正在计算主干层，但即将撞上第 l 层的二次精确索引与纠偏停顿...' : 'Janus computing transformer layer — approaching Layer l 2nd indexer + corrective stall...'),
+        68, 206, 13, janusStalled ? '#fecaca' : '#cbd5e1', '700');
+
+    // ---- BOTTOM TRACK: MFlashKV (Zero Stall, Finishes Way Ahead!) ----
+    rrect(28, 272, 1064, 226, 14, 'rgba(15,23,42,0.92)', 'rgba(52,211,153,0.55)', 2);
+    mono('MFlashKV (2-M LOOKAHEAD + 0-CPU CHAINED RDMA-NVMe OVERLAP)', 48, 296, 12.5, '#34d399', '800');
+    mono(zh ? '1,920 并发实测：53.8K tok/s (+1.51×) · P50 TPOT 23.1 ms (-49.7%) · 0.2% 停顿'
+            : '1,920 Sessions: 53.8K tok/s (+1.51×) · P50 TPOT 23.1 ms (-49.7%) · 0.2% Stall', 1072, 296, 11.5, '#a7f3d0', '700', 'right');
+
+    // GPU Main Compute Lane
+    mono('GPU Compute:', 48, 344, 11, '#94a3b8');
+    const mMain = [
+      { s: 0.00, e: 0.19, lbl: 'Layer l-2 (Attn + MoE)', col: '#0284c7' },
+      { s: 0.19, e: 0.38, lbl: 'Layer l-1 (Full Compute)', col: '#2563eb' },
+      { s: 0.38, e: 0.57, lbl: 'Layer l (Direct HBM Hit!)', col: '#059669' },
+      { s: 0.57, e: 0.76, lbl: 'Layer l+1 (Direct Hit!)', col: '#059669' },
+      { s: 0.76, e: 0.95, lbl: 'Layer l+2 (Done 1.5× Faster!)', col: '#10b981' }
+    ];
+    mMain.forEach(b => {
+      const bx = trackX + b.s * trackW;
+      const bw = (b.e - b.s) * trackW - 4;
+      const vis = Math.max(0, Math.min(1, (playhead - b.s) / (b.e - b.s)));
+      rrect(bx, 320, bw, 46, 8, 'rgba(30,41,59,0.55)', 'rgba(52,211,153,0.3)');
+      if (vis > 0) rrect(bx, 320, bw * vis, 46, 8, b.col);
+      mono(b.lbl, bx + bw/2, 343, 10.5, '#fff', '800', 'center');
+    });
+
+    // Async I/O + Indexer Overlap Lane (Zero Stall!)
+    mono('Async Overlap:', 48, 404, 11, '#fbbf24');
+    const mAsync = [
+      { s: 0.09, e: 0.17, lbl: 'Idx(l) 4:1 FP4', col: '#d97706' },
+      { s: 0.17, e: 0.20, lbl: '16μs', col: '#f59e0b' },
+      { s: 0.20, e: 0.37, lbl: 'NVMe DMA(l) [0 CPU]', col: '#0ea5e9' },
+      { s: 0.28, e: 0.36, lbl: 'Idx(l+1)', col: '#d97706', yOff: 36 },
+      { s: 0.38, e: 0.56, lbl: 'NVMe DMA(l+1) [0 CPU]', col: '#0ea5e9' },
+      { s: 0.57, e: 0.75, lbl: 'NVMe DMA(l+2) [0 CPU]', col: '#0ea5e9' }
+    ];
+    mAsync.forEach(b => {
+      const bx = trackX + b.s * trackW;
+      const bw = (b.e - b.s) * trackW - 3;
+      const by = b.yOff ? 380 + b.yOff : 380;
+      const bh = b.yOff ? 26 : 32;
+      const vis = Math.max(0, Math.min(1, (playhead - b.s) / (b.e - b.s)));
+      rrect(bx, by, bw, bh, 6, 'rgba(15,23,42,0.8)', 'rgba(56,189,248,0.35)');
+      if (vis > 0) rrect(bx, by, bw * vis, bh, 6, b.col);
+      mono(b.lbl, bx + bw/2, by + bh/2, 10, '#fff', '800', 'center');
+    });
+
+    // Summary bar at bottom
+    rrect(48, 450, 1024, 34, 8, 'rgba(52,211,153,0.14)', 'rgba(52,211,153,0.5)');
+    mono(zh ? '✓ MFlashKV 提前完成 5 层计算，零纠偏读、零 CPU 开销、吞吐反超纯 HBM 1.39×！'
+            : '✓ MFlashKV completes 5 layers smoothly with 0 corrective reads, 0 CPU overhead & 1.39× All-HBM throughput!',
+         560, 467, 12, '#a7f3d0', '800', 'center');
+
+    // Synchronized Vertical Playhead Line across both tracks
+    ctx.save();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(curX, 94); ctx.lineTo(curX, 444); ctx.stroke();
+    ctx.restore();
+    pulseDot(curX, 94, 5, 'rgba(255,255,255,1)');
+  }
+
+  function renderFrame() {
+    drawGridBg();
+    const p = Math.min(1, sceneTime / SCENE_DUR);
+    if (currentScene === 0) drawScene0(p);
+    else if (currentScene === 1) drawScene1(p);
+    else if (currentScene === 2) drawScene2(p);
+    else if (currentScene === 3) drawScene3(p);
+    else drawScene4(p);
+
+    const pct = Math.round(p * 100);
+    document.getElementById('progressFill').style.width = pct + '%';
+    document.getElementById('progressTxt').textContent = pct + '%';
+  }
+
+  function updateCaption() {
+    const sc = SCENES[currentScene][lang];
+    document.getElementById('capTitle').textContent = sc.title;
+    document.getElementById('capBody').textContent = sc.body;
+    const box = document.getElementById('capMetrics');
+    box.innerHTML = sc.metrics.map(m =>
+      '<div class="cap-pill"><div class="cap-pill-v">' + m[0] + '</div><div class="cap-pill-k">' + m[1] + '</div></div>'
+    ).join('');
+    document.querySelectorAll('.scene-tab').forEach(btn => {
+      btn.classList.toggle('active', Number(btn.dataset.scene) === currentScene);
+    });
+  }
+
+  let lastTs = 0;
+  function tick(ts) {
+    if (!lastTs) lastTs = ts;
+    const dt = Math.min(0.1, (ts - lastTs) / 1000);
+    lastTs = ts;
+    if (playing) {
+      sceneTime += dt * speed;
+      if (sceneTime >= SCENE_DUR) {
+        sceneTime = 0;
+        if (autoAdvance) {
+          currentScene = (currentScene + 1) % SCENES.length;
+          updateCaption();
+        }
+      }
+    }
+    renderFrame();
+    requestAnimationFrame(tick);
+  }
+
+  // Controls wiring
+  document.getElementById('sceneTabs').addEventListener('click', e => {
+    const btn = e.target.closest('.scene-tab');
+    if (!btn) return;
+    currentScene = Number(btn.dataset.scene);
+    sceneTime = 0;
+    updateCaption();
+  });
+  function syncPlayBtn() {
+    const b = document.getElementById('playPauseBtn');
+    b.innerHTML = playing ? ('⏸ <span>' + I18N[lang].btnPause + '</span>') : ('▶ <span>' + I18N[lang].btnPlay + '</span>');
+  }
+  document.getElementById('playPauseBtn').addEventListener('click', () => { playing = !playing; syncPlayBtn(); });
+  document.getElementById('prevSceneBtn').addEventListener('click', () => {
+    currentScene = (currentScene + SCENES.length - 1) % SCENES.length; sceneTime = 0; updateCaption();
+  });
+  document.getElementById('nextSceneBtn').addEventListener('click', () => {
+    currentScene = (currentScene + 1) % SCENES.length; sceneTime = 0; updateCaption();
+  });
+  function syncAutoBtn() {
+    const b = document.getElementById('autoAdvanceBtn');
+    b.classList.toggle('active-pill', autoAdvance);
+    b.innerHTML = '🔁 <span>' + (autoAdvance ? I18N[lang].btnAutoOn : I18N[lang].btnAutoOff) + '</span>';
+  }
+  document.getElementById('autoAdvanceBtn').addEventListener('click', () => { autoAdvance = !autoAdvance; syncAutoBtn(); });
+  document.querySelectorAll('.speed-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      speed = Number(btn.dataset.speed);
+      document.querySelectorAll('.speed-btn').forEach(x => x.classList.remove('active-pill'));
+      btn.classList.add('active-pill');
+    });
+  });
+  document.getElementById('progressBar').addEventListener('click', e => {
+    const r = e.currentTarget.getBoundingClientRect();
+    sceneTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * SCENE_DUR;
+  });
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'BUTTON') {
+      e.preventDefault(); playing = !playing; syncPlayBtn();
+    }
+  });
+
+  // ======================== VERIFIED BENCHMARK SVG CHARTS ========================
+  const BENCH_DATA = [
+    { sess: '768',  hbm: { t: 38.8, l: 14.2 }, hi: { t: 38.5, l: 14.8 }, dram: null,              janus: { t: 22.6, l: 27.8, s: '23.4%' }, mf: { t: 38.5, l: 14.2, s: '1.7%' } },
+    { sess: '1152', hbm: { t: 2.1,  l: null }, hi: { t: 38.6, l: 23.3 }, dram: { t: 42.9, l: 19.5 }, janus: { t: 27.0, l: 35.5, s: '22.7%' }, mf: { t: 47.6, l: 17.1, s: '0.8%' } },
+    { sess: '1536', hbm: null,                 hi: null,                 dram: null,              janus: { t: 31.8, l: 41.1, s: '20.5%' }, mf: { t: 51.6, l: 21.2, s: '0.3%' } },
+    { sess: '1920', hbm: null,                 hi: null,                 dram: null,              janus: { t: 35.7, l: 45.9, s: '20.5%' }, mf: { t: 53.8, l: 23.1, s: '0.2%' } }
+  ];
+  let benchFilter = 'all';
+
+  function renderBenchCharts() {
+    const rows = benchFilter === 'all' ? BENCH_DATA : BENCH_DATA.filter(d => d.sess === benchFilter);
+    const series = [
+      { key: 'hbm',   name: 'All-HBM',        col: '#94a3b8' },
+      { key: 'hi',    name: 'HiCache DRAM',   col: '#60a5fa' },
+      { key: 'dram',  name: 'MFlashKV DRAM',  col: '#a78bfa' },
+      { key: 'janus', name: 'Janus SSD',      col: '#f87171' },
+      { key: 'mf',    name: 'MFlashKV SSD',   col: '#34d399' }
+    ];
+
+    // 1. Throughput SVG
+    let svg1 = '<rect x="0" y="0" width="560" height="285" fill="#081021" rx="10"/>';
+    // Legend
+    series.forEach((s, i) => {
+      const lx = 18 + i * 108;
+      svg1 += '<rect x="' + lx + '" y="12" width="10" height="10" rx="2" fill="' + s.col + '"/>';
+      svg1 += '<text x="' + (lx + 14) + '" y="21" fill="#cbd5e1" font-size="10.5" font-family="ui-monospace,monospace">' + s.name + '</text>';
+    });
+    const baseY = 248, topY = 42, chartH = baseY - topY, maxT = 60;
+    [0, 15, 30, 45, 60].forEach(v => {
+      const y = baseY - (v / maxT) * chartH;
+      svg1 += '<line x1="44" y1="' + y + '" x2="544" y2="' + y + '" stroke="rgba(148,163,184,0.14)"/>';
+      svg1 += '<text x="38" y="' + (y + 4) + '" fill="#94a3b8" font-size="10" text-anchor="end" font-family="ui-monospace,monospace">' + v + 'K</text>';
+    });
+    const grpW = 500 / rows.length;
+    rows.forEach((r, ri) => {
+      const gx = 48 + ri * grpW;
+      const bw = Math.min(24, (grpW - 22) / series.length);
+      const startB = gx + (grpW - bw * series.length - (series.length - 1) * 3) / 2;
+      series.forEach((s, si) => {
+        const bx = startB + si * (bw + 3);
+        const item = r[s.key];
+        if (item && item.t != null) {
+          const bh = (item.t / maxT) * chartH;
+          const by = baseY - bh;
+          svg1 += '<rect x="' + bx + '" y="' + by + '" width="' + bw + '" height="' + bh + '" rx="3" fill="' + s.col + '"/>';
+          svg1 += '<text x="' + (bx + bw/2) + '" y="' + (by - 5) + '" fill="' + (s.key === 'mf' ? '#34d399' : '#e2e8f0') + '" font-size="9.5" font-weight="700" text-anchor="middle" font-family="ui-monospace,monospace">' + item.t + '</text>';
+        } else if (s.key !== 'dram') {
+          svg1 += '<text x="' + (bx + bw/2) + '" y="' + (baseY - 6) + '" fill="#64748b" font-size="8.5" text-anchor="middle" font-family="ui-monospace,monospace">OOM</text>';
+        }
+      });
+      svg1 += '<text x="' + (gx + grpW/2) + '" y="268" fill="#cbd5e1" font-size="11.5" font-weight="700" text-anchor="middle" font-family="ui-monospace,monospace">' + r.sess + ' sess</text>';
+    });
+    document.getElementById('throughputSvg').innerHTML = svg1;
+
+    // 2. P50 TPOT SVG with 25ms SLA Redline
+    let svg2 = '<rect x="0" y="0" width="560" height="285" fill="#081021" rx="10"/>';
+    series.forEach((s, i) => {
+      const lx = 18 + i * 108;
+      svg2 += '<rect x="' + lx + '" y="12" width="10" height="10" rx="2" fill="' + s.col + '"/>';
+      svg2 += '<text x="' + (lx + 14) + '" y="21" fill="#cbd5e1" font-size="10.5" font-family="ui-monospace,monospace">' + s.name + '</text>';
+    });
+    const maxL = 52;
+    [0, 10, 20, 30, 40, 50].forEach(v => {
+      const y = baseY - (v / maxL) * chartH;
+      svg2 += '<line x1="44" y1="' + y + '" x2="544" y2="' + y + '" stroke="rgba(148,163,184,0.14)"/>';
+      svg2 += '<text x="38" y="' + (y + 4) + '" fill="#94a3b8" font-size="10" text-anchor="end" font-family="ui-monospace,monospace">' + v + 'ms</text>';
+    });
+    const slaY = baseY - (25 / maxL) * chartH;
+    svg2 += '<line x1="44" y1="' + slaY + '" x2="544" y2="' + slaY + '" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="6,4"/>';
+    svg2 += '<text x="540" y="' + (slaY - 5) + '" fill="#fbbf24" font-size="10" font-weight="700" text-anchor="end" font-family="ui-monospace,monospace">SLA ≤ 25 ms TPOT</text>';
+
+    rows.forEach((r, ri) => {
+      const gx = 48 + ri * grpW;
+      const bw = Math.min(24, (grpW - 22) / series.length);
+      const startB = gx + (grpW - bw * series.length - (series.length - 1) * 3) / 2;
+      series.forEach((s, si) => {
+        const bx = startB + si * (bw + 3);
+        const item = r[s.key];
+        if (item && item.l != null) {
+          const bh = (item.l / maxL) * chartH;
+          const by = baseY - bh;
+          svg2 += '<rect x="' + bx + '" y="' + by + '" width="' + bw + '" height="' + bh + '" rx="3" fill="' + s.col + '"/>';
+          svg2 += '<text x="' + (bx + bw/2) + '" y="' + (by - 5) + '" fill="' + (s.key === 'mf' ? '#34d399' : '#e2e8f0') + '" font-size="9.5" font-weight="700" text-anchor="middle" font-family="ui-monospace,monospace">' + item.l + '</text>';
+        } else if (s.key !== 'dram') {
+          svg2 += '<text x="' + (bx + bw/2) + '" y="' + (baseY - 6) + '" fill="#64748b" font-size="8.5" text-anchor="middle" font-family="ui-monospace,monospace">' + (s.key === 'hbm' && r.sess === '1152' ? 'FAIL' : 'OOM') + '</text>';
+        }
+      });
+      svg2 += '<text x="' + (gx + grpW/2) + '" y="268" fill="#cbd5e1" font-size="11.5" font-weight="700" text-anchor="middle" font-family="ui-monospace,monospace">' + r.sess + ' sess</text>';
+    });
+    document.getElementById('tpotSvg').innerHTML = svg2;
+  }
+
+  document.getElementById('benchFilter').addEventListener('click', e => {
+    const b = e.target.closest('button[data-sess]');
+    if (!b) return;
+    benchFilter = b.dataset.sess;
+    document.querySelectorAll('#benchFilter button').forEach(x => x.classList.remove('active-pill'));
+    b.classList.add('active-pill');
+    renderBenchCharts();
+  });
+
+  // ======================== LIVE SA CALCULATOR ========================
+  function updateCalc() {
+    const sess = Number(document.getElementById('inSess').value);
+    const ctxK = Number(document.getElementById('inCtx').value);
+    const tLayer = Number(document.getElementById('inLayer').value);
+    const ssds = Number(document.getElementById('inSsd').value);
+    const warm = document.getElementById('inWarm').checked;
+    const zh = lang === 'zh';
+
+    document.getElementById('valSess').textContent = sess.toLocaleString();
+    document.getElementById('valCtx').textContent = ctxK >= 1024 ? '1M' : (ctxK + 'K');
+    document.getElementById('valLayer').textContent = tLayer + ' μs';
+    document.getElementById('valSsd').textContent = ssds + (zh ? ' 块 NVMe' : ' Drives');
+    document.getElementById('valWarm').textContent = warm
+      ? (zh ? 'ON (Step-1 命中 84%)' : 'ON (Step-1 Hit 84%)')
+      : (zh ? 'OFF (Step-1 命中 0%)' : 'OFF (Step-1 Hit 0%)');
+
+    // KV footprint: MiniMax-M4 68 layers, 256B/tok/layer Shared-KV => 17,408 B/tok => ~17.4 GB/M tokens,
+    // calibrated to DeepSWE median 5.48 GB/session at ~315K total stored multi-turn KV tokens, scaling linearly with ctxK
+    const gbPerSess = (ctxK * 1024 * 68 * 256) / (1024 * 1024 * 1024);
+    const totalGB = sess * gbPerSess;
+    const totalTB = totalGB / 1024;
+
+    const costHbm = totalGB * 220;
+    const costDram = totalGB * 22;
+    const costSsd = totalGB * 1.25;
+    const saveVsHbm = ((1 - costSsd / costHbm) * 100).toFixed(1);
+    const saveVsDram = ((1 - costSsd / costDram) * 100).toFixed(1);
+
+    // Index HBM per request: 68 layers * ctxK*1024 tokens * 18 B (4:1 Softmax-FP4) vs 256 B (FP16)
+    const idxMfGiB = (ctxK * 1024 * 68 * 18) / (1024 * 1024 * 1024);
+    const idxFp16GiB = (ctxK * 1024 * 68 * 256) / (1024 * 1024 * 1024);
+
+    // Batched remote fetch estimate:
+    // Base chained submit 16.22 us + batched remote SSD read (137 us @ 64 blocks on baseline 32 SSDs @ 1,920 sess),
+    // scaled by session pressure / SSD pool parallelism (99% linear 7.92x/8) and warm-up traffic reduction (-25%)
+    const trafficFactor = (sess / 1920) * (32 / ssds) * (warm ? 1.0 : 1.33);
+    const tFetch = Math.round(16.22 + 137 * Math.max(0.65, trafficFactor));
+    const ratio = (tFetch / tLayer) * 100;
+    const margin = tLayer - tFetch;
+
+    document.getElementById('outKv').textContent = totalTB.toFixed(2) + ' TB';
+    document.getElementById('outKvSub').textContent = zh
+      ? ((totalTB / 4).toFixed(2) + '× 单机 4TB DRAM 上限（单会话 ' + gbPerSess.toFixed(2) + ' GB）')
+      : ((totalTB / 4).toFixed(2) + '× a 4TB DRAM server (' + gbPerSess.toFixed(2) + ' GB/session)');
+
+    const fmtMoney = v => v >= 1e6 ? ('$' + (v / 1e6).toFixed(2) + 'M') : ('$' + (v / 1e3).toFixed(1) + 'K');
+    document.getElementById('outCapex').textContent = fmtMoney(costSsd);
+    document.getElementById('outCapexSub').textContent = zh
+      ? ('较 HBM (' + fmtMoney(costHbm) + ') 省 ' + saveVsHbm + '% · 较 DRAM (' + fmtMoney(costDram) + ') 省 ' + saveVsDram + '%')
+      : ('-' + saveVsHbm + '% vs HBM (' + fmtMoney(costHbm) + ') · -' + saveVsDram + '% vs DRAM (' + fmtMoney(costDram) + ')');
+
+    document.getElementById('outIdx').textContent = idxMfGiB.toFixed(2) + ' GiB';
+    document.getElementById('outIdxSub').textContent = zh
+      ? ('FP16 需 ' + idxFp16GiB.toFixed(2) + ' GiB → 14.2× 压缩，100% 常驻 HBM')
+      : ('FP16 needs ' + idxFp16GiB.toFixed(2) + ' GiB → 14.2× smaller, 100% HBM');
+
+    document.getElementById('outOv').textContent = tFetch + ' μs / ' + tLayer + ' μs';
+    document.getElementById('outOvSub').textContent = margin >= 0
+      ? (zh ? ('重叠余量 +' + margin + ' μs（完全掩盖在 l-1 层内）') : ('Overlap margin +' + margin + ' μs (fully hidden in layer l-1)'))
+      : (zh ? ('超出窗口 ' + Math.abs(margin) + ' μs（建议增加 SSD 盘数）') : ('Exceeds window by ' + Math.abs(margin) + ' μs (add more SSDs)'));
+
+    const clamped = Math.min(100, Math.max(4, ratio));
+    const barFill = document.getElementById('barFill');
+    barFill.style.width = clamped.toFixed(1) + '%';
+    const safe = ratio < 85;
+    barFill.style.background = safe ? 'var(--emerald)' : (ratio <= 100 ? 'var(--amber)' : 'var(--red)');
+    document.getElementById('barPct').textContent = ratio.toFixed(1) + '%';
+    document.getElementById('barPct').style.color = safe ? 'var(--emerald)' : (ratio <= 100 ? 'var(--amber)' : 'var(--red)');
+
+    const vBox = document.getElementById('verdictBox');
+    vBox.className = 'verdict-box' + (safe ? '' : ' warn');
+    if (safe) {
+      vBox.textContent = zh
+        ? ('✅ 零停顿安全区：' + ssds + ' 块池化 NVMe SSD 在 0% CPU 旁路下即可将 ' + totalTB.toFixed(1) + ' TB KV 读耗时压在 ' + tFetch + ' μs（仅占 T_layer ' + ratio.toFixed(1) + '%），预期读停顿 < 1.5%，稳守 ≤25ms P50 TPOT SLA。')
+        : ('✅ Zero-Stall Safe Zone: ' + ssds + ' pooled NVMe SSDs via 0-CPU chained RDMA keep ' + totalTB.toFixed(1) + ' TB KV fetches at ' + tFetch + ' μs (' + ratio.toFixed(1) + '% of T_layer), sustaining <1.5% stall and ≤25ms P50 TPOT.');
+    } else {
+      vBox.textContent = zh
+        ? ('⚠ 接近/超出单层掩盖窗口（' + ratio.toFixed(1) + '%）：高并发下建议将池化 SSD 扩容至 ' + Math.min(64, Math.ceil(ssds * (ratio / 75) / 4) * 4) + ' 盘并确保开启 Prefill 尾部预热，以将 T_fetch 压回 T_layer(l-1) 的 80% 以下。')
+        : ('⚠ Approaching/Exceeding Overlap Window (' + ratio.toFixed(1) + '%): Scale disaggregated SSDs toward ' + Math.min(64, Math.ceil(ssds * (ratio / 75) / 4) * 4) + ' drives and enable Prefill Tail Warm-Up to keep T_fetch below 80% of T_layer(l-1).');
+    }
+  }
+
+  ['inSess', 'inCtx', 'inLayer', 'inSsd', 'inWarm'].forEach(id => {
+    document.getElementById(id).addEventListener('input', updateCalc);
+  });
+
+  // ======================== LANGUAGE SWITCHING ========================
+  function applyLang() {
+    const dict = I18N[lang];
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+      const k = el.getAttribute('data-i18n');
+      if (dict[k]) el.textContent = dict[k];
+    });
+    document.getElementById('langToggle').textContent = lang === 'zh' ? 'Switch to EN' : '切换中文';
+    syncPlayBtn();
+    syncAutoBtn();
+    updateCaption();
+    renderBenchCharts();
+    updateCalc();
+  }
+  document.getElementById('langToggle').addEventListener('click', () => {
+    lang = lang === 'zh' ? 'en' : 'zh';
+    applyLang();
+  });
+
+  // Boot
+  applyLang();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

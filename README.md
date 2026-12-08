@@ -1,8 +1,8 @@
 # 云与 AI 基础设施解决方案架构师（SA）实战选型知识库 (`ai-infra-research`)
 
-> **Language / 语言**: **简体中文** | [English](./README.en.md) · [全部 889 篇双语总目录](./docs/full-catalog-zh.md) · [🎓 AI Infra 全景精学馆 H5 (`docs/h5/index.html`)](./docs/h5/index.html) · [📚 6 册推理与智算网络 H5 Academy](./docs/h5-academy/index.html) · [🔥 7合1全景精学中心 H5](./docs/h5/ai-infra-learning-hub.html) · [L0–L9 全栈分层地图](./docs/stack-map.md) · [SA 能力进阶路线](./docs/learning/roadmap.md) · [交互式容量与 TCO 工作台](./docs/reports/ai-infra-architect-workbench.html)
+> **Language / 语言**: **简体中文** | [English](./README.en.md) · [全部 890 篇双语总目录](./docs/full-catalog-zh.md) · [🎓 AI Infra 全景精学馆 H5 (`docs/h5/index.html`)](./docs/h5/index.html) · [📚 6 册推理与智算网络 H5 Academy](./docs/h5-academy/index.html) · [🔥 7合1全景精学中心 H5](./docs/h5/ai-infra-learning-hub.html) · [L0–L9 全栈分层地图](./docs/stack-map.md) · [SA 能力进阶路线](./docs/learning/roadmap.md) · [交互式容量与 TCO 工作台](./docs/reports/ai-infra-architect-workbench.html)
 
-面向 **Cloud & AI Infrastructure Solution Architect（云与 AI 基础设施解决方案架构师）** 的中英双语架构选型、容量规划与 TCO 决策知识库。仓库摒弃脱离业务的晦涩低层源码碎片与跨学科算例，聚焦架构师在企业智算中心建设、公有云/混合云选型与大模型生产落地中最常面对的 **8 大核心架构决策域**，提供 **889 篇双语深度选型指南（`#001–#887` + 2 篇旗舰架构报告）、1767 套自包含交互式容量计算器（Sizer）与 7-Card 4:5 视觉评测报告、502 套交互式 H5 精读页（`docs/h5/` & `docs/h5-academy/`），以及 895 套可一键复核的 Python 定量模型**。
+面向 **Cloud & AI Infrastructure Solution Architect（云与 AI 基础设施解决方案架构师）** 的中英双语架构选型、容量规划与 TCO 决策知识库。仓库摒弃脱离业务的晦涩低层源码碎片与跨学科算例，聚焦架构师在企业智算中心建设、公有云/混合云选型与大模型生产落地中最常面对的 **8 大核心架构决策域**，提供 **890 篇双语深度选型指南（`#001–#888` + 2 篇旗舰架构报告）、1767 套自包含交互式容量计算器（Sizer）与 7-Card 4:5 视觉评测报告、503 套交互式 H5 精读页（`docs/h5/` & `docs/h5-academy/`），以及 895 套可一键复核的 Python 定量模型**。
 
 ---
 
@@ -91,6 +91,7 @@ flowchart TB
 | 典型业务场景 (Scenario) | 核心架构权衡 (Architecture Trade-offs) | 推荐选型结论与红线 (SA Recommendation) | 双语指南与交互工具 |
 |---|---|---|---|
 | 千卡训练频繁保存多 TB Checkpoint 导致训练长时间停顿；长会话 KV 反复重算 | 直接向远端存储同步写 Checkpoint 会阻塞全集群 GPU 数分钟；而长多轮对话驱逐 HBM KV 后重算 Prefill 浪费算力且拉高 TTFT | 训练强制开启 **Host Pinned DRAM 两阶段异步 Checkpoint**（`9 TB` 阻塞从 `225 s` 降至 `3.1 s`）+ **3FS/Lustre/WEKA + GDS**；长会话启用 **Pinned DRAM / RDMA 内存池分层 KV 卸载**（恢复 TTFT 快 `15×`） | [Checkpoint 架构](./docs/components/training-checkpoint-architecture-selection-faq.md) · [分层 KV 卸载](./docs/components/kv-cache-tiered-offload-selection-faq.md) · [3FS/Lustre/WEKA](./docs/components/ai-storage-3fs-lustre-weka-parallel-filesystem-selection-faq.md) |
+| 1M 上下文数千并发多轮 Agent（`9.4–21.9 TB` KV）突破 4 TB DRAM 极限，如何实现“近 HBM 性能”远端 NVMe SSD KV 卸载？ | 黑盒 SSD 卸载撞上 4 KiB 亚页放大（`93.8%` 浪费）、1M 索引吃光 `63%` 算力与 `95%` HBM 空间、以及 Janus 纠偏读导致 `23.4%` 关键路径停顿 | 模型研发商采用 **MiniMax MFlashKV 模型-存储协同**（`2-M` 前瞻 + `4:1` Softmax-FP4 `14.2×` 索引 + `4 KiB` 页对齐 Shared-KV + `0-CPU` 链式 RDMA-NVMe `16.22 μs` 提交：`53.8K tok/s @ 23.1 ms`、`0.2%` 停顿）；托管黑盒模型仍优先 Pinned DRAM RDMA 池 | [MFlashKV 深度解析](./docs/components/minimax-mflashkv-model-storage-codesign-nvme-rdma-faq.md) · [EN](./docs/components/minimax-mflashkv-model-storage-codesign-nvme-rdma-faq.en.md) · [🎬 60fps 动画实验室](./docs/h5/minimax-mflashkv-architecture-animation-lab.html) |
 | 构建十亿级向量检索与高准确率企业多模态生产 RAG 平台 | 纯内存 HNSW 延迟最低但十亿向量内存成本高昂；NVMe DiskANN 省内存但需权衡 IOPS；朴素切块 RAG 在跨表/全局总结问题上召回失真 | 千万至亿级热索引选 **HNSW + 标量/乘积量化**，十亿级温冷索引选 **NVMe DiskANN**，超高并发批检索选 **GPU CAGRA**；生产检索标配 **稠密+BM25 混合检索 + Cross-Encoder 重排** | [十亿级向量库选型](./docs/components/vector-database-billion-scale-hnsw-diskann-gpu-cagra-selection-faq.md) · [企业生产 RAG](./docs/components/enterprise-production-rag-architecture-acl-cdc-hybrid-graphrag-selection-faq.md) · [GraphRAG vs 向量 RAG](./docs/components/graphrag-vs-dense-hybrid-rag-indexing-selection-faq.md) |
 
 ### 3.7 集群验收排障、液冷供电与 Token FinOps（Reliability, Cooling & FinOps）
