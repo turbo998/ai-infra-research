@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#896 / #511 H5 Lab · 异构 GPU 集群角色分工 (B200/H200/H100/L40S/MI325X) 与跨代 PD 混搭精算台</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 48px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1280px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #3b82f6, #10b981);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1280px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.6vw, 27px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 25px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 12px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 7px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.7;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">#896 · H5 LAB #511</span>
+        <strong style="margin-left:8px;" data-lang="zh">异构 GPU 集群分工 (B200/H200/H100/L40S/MI325X) 与跨代 PD 混搭精算台</strong>
+        <strong style="margin-left:8px;" data-lang="en">Heterogeneous GPU Fleet (B200/H200/H100/L40S/MI325X) &amp; Cross-Gen PD Sizer</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-heterogeneous-gpu-b200-h200-h100-l40s-mi325x-pd-896-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-heterogeneous-gpu-b200-h200-h100-l40s-mi325x-pd-896-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-heterogeneous-gpu-b200-h200-h100-l40s-mi325x-pd-896-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>🧩 存量 H100 算力与 H200 完全相同 (1,979 TFLOPS)！如何用“H100 Prefill + H200 Decode”省下 80% 新购预算？</h1>
+        <p>面向 Cloud &amp; AI Solution Architect：对比 B200、H200、H100、L40S 与 AMD MI325X 五大主力 GPU 的算力/带宽/显存边界，手算跨代异构 PD 分离与单机 2,048GB MI325X 装 671B MoE 的净剩 KV 显存池。</p>
+      </div>
+      <div data-lang="en">
+        <h1>🧩 H100 Matches H200 FP8 Compute (1,979 TFLOPS) 1:1! How H100-Prefill + H200-Decode Cuts New GPU CapEx by 80%</h1>
+        <p>For Cloud &amp; AI Solution Architects: Compare B200, H200, H100, L40S, and AMD MI325X across Compute, HBM Bandwidth, and Capacity, and size cross-generation PD disaggregation.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiNewH200">16× H200</div>
+        <div class="lbl" data-lang="zh">需新购 H200 数量（对比同构 80 张，省 -80.0%）</div>
+        <div class="lbl" data-lang="en">New H200s Required (vs. 80× Homogeneous, -80.0%)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiFreeKv">1,055 GB</div>
+        <div class="lbl" data-lang="zh">单机 8×MI325X (2,048GB) 装 671B 后净剩 KV 显存</div>
+        <div class="lbl" data-lang="en">Free KV Pool on 8×MI325X (2,048GB) After 671B Weights</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiItl">11.8 ms</div>
+        <div class="lbl" data-lang="zh">异构 PD 分离 P99 ITL（P99 TTFT = 240 ms）</div>
+        <div class="lbl" data-lang="en">Heterogeneous PD P99 ITL (P99 TTFT = 240 ms)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">-$3.52M (-61.1%)</div>
+        <div class="lbl" data-lang="zh">700 QPS 集群 3 年净省总成本 ($5.76M ➔ $2.24M)</div>
+        <div class="lbl" data-lang="en">3-Year TCO Saved ($5.76M ➔ $2.24M)</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 异构 GPU 集群与跨代 PD 混搭交互算卡器</span><span data-lang="en">🎛️ Heterogeneous GPU &amp; Cross-Gen PD Sizer</span></h2>
+        <label>
+          <span data-lang="zh">业务峰值并发 (Peak QPS)</span><span data-lang="en">Peak Request Rate (QPS)</span>
+          <strong id="vQps">700 QPS</strong>
+        </label>
+        <input type="range" id="sQps" min="100" max="1400" step="50" value="700" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">单机 8 卡硬件底座对比 (671B FP8 MoE 显存测试)</span><span data-lang="en">Single-Node 8-GPU Hardware SKU (671B FP8 Test)</span>
+        </label>
+        <select id="sSku" onchange="recalc()">
+          <option value="mi325x" selected>AMD Instinct MI325X (8×256GB = 2,048GB · 6.0 TB/s · 净剩 1,055GB KV)</option>
+          <option value="b200">NVIDIA Blackwell B200 (8×180GB = 1,440GB · 8.0 TB/s · 支持 NVFP4)</option>
+          <option value="h200">NVIDIA Hopper H200 (8×141GB = 1,128GB · 4.8 TB/s · 净剩 288GB KV)</option>
+          <option value="h100">⛔ NVIDIA H100 (8×80GB = 640GB &lt; 671GB 权重，单机装不下!)</option>
+        </select>
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📊 单机 8 卡装 671B FP8 后的可用 KV 显存池对比图</span><span data-lang="en">📊 Usable KV Cache Pool on Single 8-GPU Node (671B FP8)</span></h2>
+        <svg id="skuChart" viewBox="0 0 540 230" width="100%" style="background:#090d16;border-radius:10px;border:1px solid #1e293b;"></svg>
+        <table>
+          <thead>
+            <tr>
+              <th>8卡节点型号</th>
+              <th>总 HBM 容量</th>
+              <th>扣 671B 权重+预留后可用 KV</th>
+              <th>单机可承载 16K 并发数</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>⛔ 8× H100 (80GB)</td>
+              <td>640 GB</td>
+              <td style="color:#f43f5e;">0 GB (OOM 必须双机切分!)</td>
+              <td>0 路 (需跨机 16 卡)</td>
+            </tr>
+            <tr>
+              <td>✅ 8× H200 (141GB)</td>
+              <td>1,128 GB</td>
+              <td style="color:#38bdf8;font-weight:700;">288 GB</td>
+              <td>~500 路 (MLA FP8)</td>
+            </tr>
+            <tr>
+              <td>🚀 8× B200 (180GB)</td>
+              <td>1,440 GB</td>
+              <td style="color:#10b981;font-weight:700;">553 GB (NVFP4 下达 889 GB)</td>
+              <td>~960–1,540 路</td>
+            </tr>
+            <tr>
+              <td>🏆 8× MI325X (256GB)</td>
+              <td>2,048 GB</td>
+              <td style="color:#fbbf24;font-weight:700;">1,055 GB (H200 的 3.66×!)</td>
+              <td>~1,830 路</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const qps = parseInt(document.getElementById('sQps').value, 10);
+      const sku = document.getElementById('sSku').value;
+      document.getElementById('vQps').textContent = qps + ' QPS';
+
+      const scale = qps / 700.0;
+      const baseH200 = Math.max(16, Math.round(80 * scale / 4) * 4);
+      const pH100 = Math.max(4, Math.round(16 * scale / 4) * 4);
+      const dH200 = Math.max(4, Math.round(16 * scale / 4) * 4);
+
+      const baseTco = (baseH200 * 0.072).toFixed(2);
+      const hetTco = (pH100 * 0.048 + dH200 * 0.072 + 0.32 * scale).toFixed(2);
+      const savedM = (parseFloat(baseTco) - parseFloat(hetTco)).toFixed(2);
+      const savedPct = ((savedM / parseFloat(baseTco)) * 100.0).toFixed(1);
+
+      const freeKv = sku === 'mi325x' ? 1055 : (sku === 'b200' ? 553 : (sku === 'h200' ? 288 : 0));
+
+      document.getElementById('kpiNewH200').textContent = dH200 + '× H200';
+      document.getElementById('kpiFreeKv').textContent = freeKv + ' GB';
+      document.getElementById('kpiSaved').textContent = '-$' + savedM + 'M (-' + savedPct + '%)';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① 跨代异构 PD 混搭 (' + qps + ' QPS): 利旧 <strong>' + pH100 + '× H100</strong> 跑 Prefill (1,979 TFLOPS) + 新购 <strong>' + dH200 + '× H200</strong> 跑 Decode (4.8 TB/s)<br>' +
+        '② 3 年 TCO 对比: 同构 ' + baseH200 + '×H200 ($' + baseTco + 'M) vs. 异构混搭 <strong>$' + hetTco + 'M (立省 $' + savedM + 'M / -' + savedPct + '%)</strong><br>' +
+        '③ 当前选中单机 8 卡 (' + sku.toUpperCase() + '): 扣 671B FP8 权重与 15% 运行时预留后，净剩可用 KV = <strong>' + freeKv + ' GB</strong>';
+
+      document.getElementById('skuChart').innerHTML = `
+        <text x="18" y="26" fill="#94a3b8" font-size="12" font-weight="700">单台 8 卡服务器部署 DeepSeek 671B FP8 显存分布 (灰: 671GB 权重 · 绿/蓝: 净剩可用 KV)</text>
+        <text x="18" y="64" fill="#fda4af" font-size="12">8× H100 (640G)</text>
+        <rect x="135" y="48" width="100" height="22" rx="4" fill="#f43f5e"/>
+        <text x="243" y="64" fill="#fda4af" font-size="11.5" font-weight="700">640 GB &lt; 671 GB 权重 (单机 OOM!)</text>
+
+        <text x="18" y="102" fill="#e2e8f0" font-size="12">8× H200 (1128G)</text>
+        <rect x="135" y="86" width="110" height="22" fill="#475569"/>
+        <rect x="245" y="86" width="52" height="22" rx="4" fill="#38bdf8"/>
+        <text x="305" y="102" fill="#38bdf8" font-size="11.5" font-weight="700">净剩 288 GB KV (1.0×)</text>
+
+        <text x="18" y="140" fill="#e2e8f0" font-size="12">8× B200 (1440G)</text>
+        <rect x="135" y="124" width="110" height="22" fill="#475569"/>
+        <rect x="245" y="124" width="98" height="22" rx="4" fill="#10b981"/>
+        <text x="351" y="140" fill="#10b981" font-size="11.5" font-weight="700">净剩 553 GB KV (1.92×)</text>
+
+        <text x="18" y="178" fill="#fbbf24" font-size="12" font-weight="700">8× MI325X (2048G)</text>
+        <rect x="135" y="162" width="110" height="22" fill="#475569"/>
+        <rect x="245" y="162" width="185" height="22" rx="4" fill="#f59e0b"/>
+        <text x="436" y="178" fill="#fbbf24" font-size="11.5" font-weight="700">1,055 GB KV (3.66×)</text>
+
+        <text x="18" y="212" fill="#6ee7b7" font-size="11.5">结论: 存量 H100 专做 Prefill，高并发 Decode 优选 H200 / B200 / MI325X，小模型卸载至 L40S</text>
+      `;
+    }
+    recalc();
+  </script>
+</body>
+</html>
