@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#895 / #510 H5 Lab · 用户 AI 核心评估指标 (TTFT/TPOT/ITL/E2EL/Goodput) 与 P99 长尾抖动诊断台</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 48px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1280px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #10b981, #0284c7);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1280px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.6vw, 27px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 25px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=checkbox] { transform: scale(1.2); margin-right: 8px; }
+    .chk-row { display: flex; align-items: center; font-size: 13.5px; color: #e2e8f0; margin: 10px 0; cursor: pointer; }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.7;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">🎯 #895 · 第 510 套 H5 里程碑</span>
+        <strong style="margin-left:8px;" data-lang="zh">用户 AI 评估指标 (TTFT/TPOT/ITL/E2EL/Goodput) 与 P99 长尾抖动逐词波形诊断台</strong>
+        <strong style="margin-left:8px;" data-lang="en">LLM SLA Metrics (TTFT/TPOT/ITL/E2EL/Goodput) &amp; P99 Tail-Jitter Waveform Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-llm-sla-metrics-ttft-tpot-itl-e2el-goodput-tail-895-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-llm-sla-metrics-ttft-tpot-itl-e2el-goodput-tail-895-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-llm-sla-metrics-ttft-tpot-itl-e2el-goodput-tail-895-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>🎯 为什么监控显示均值 TPOT = 14.2ms，用户却抱怨画面卡死半秒？逐词 P99 ITL 波形诊断与 Goodput 精算台</h1>
+        <p>面向 Cloud &amp; AI Solution Architect：亲手开关“四大长尾卡顿黑手”（Nginx 4KB 缓冲、HBM 98% 抢占重算、混部 Prefill 穿插、Python GIL 同步分词），实时观察单条请求内部的逐 Token 延迟波形、双 SLA Goodput 与单百万有效词成本变化。</p>
+      </div>
+      <div data-lang="en">
+        <h1>🎯 Why Does Mean TPOT Show 14.2ms While Users Experience 500ms Freezes? Per-Token P99 ITL Waveform &amp; Goodput Lab</h1>
+        <p>For Cloud &amp; AI Solution Architects: Toggle the 4 tail-latency culprits (4KB Proxy Buffering, 98% HBM Preemption, Colocated Chunking, Python GIL) and watch real-time per-token ITL waveforms, Goodput %, and effective token cost.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiItl">13.4 ms</div>
+        <div class="lbl" data-lang="zh">客户端感知逐词 P99 ITL（均值 TPOT = 11.8 ms）</div>
+        <div class="lbl" data-lang="en">Client-Perceived P99 ITL (Mean TPOT = 11.8 ms)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiGoodput">99.6%</div>
+        <div class="lbl" data-lang="zh">双 SLA 达标率 Goodput（TTFT≤450ms 且 ITL≤18ms）</div>
+        <div class="lbl" data-lang="en">Dual-SLA Goodput (TTFT≤450ms &amp; ITL≤18ms)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiEffCost">$0.024 / 1M</div>
+        <div class="lbl" data-lang="zh">单百万“达标有效词”真实成本（对比基线 $0.068）</div>
+        <div class="lbl" data-lang="en">Effective Cost per 1M Compliant Tokens (vs. $0.068)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiGpus">32× H200</div>
+        <div class="lbl" data-lang="zh">500 QPS 达标总卡数（比抗抖动堆卡 80 张省 $3.46M）</div>
+        <div class="lbl" data-lang="en">Compliant Fleet (vs. 80× H200 Over-Provisioned, -$3.46M)</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 四大长尾抖动根治开关（勾选/取消以观察波形跳变）</span><span data-lang="en">🎛️ Toggle the 4 Tail-Latency Remediation Switches</span></h2>
+        <label class="chk-row">
+          <input type="checkbox" id="cProxy" checked onchange="recalc()">
+          <span><strong>防线 ①：关闭反向代理 4KB 缓冲 + 开启 25ms/3-Tok 帧控</strong>（消除 +480ms 攒包假死）</span>
+        </label>
+        <label class="chk-row">
+          <input type="checkbox" id="cGate" checked onchange="recalc()">
+          <span><strong>防线 ②：开启 85% HBM KV 准入反压门禁</strong>（消除 98% 满载引发的 +320ms 抢占重算尖刺）</span>
+        </label>
+        <label class="chk-row">
+          <input type="checkbox" id="cPd" checked onchange="recalc()">
+          <span><strong>防线 ③：启用 PD 分离架构 (#890)</strong>（消除同池 Chunked Prefill 周期性 +42ms 穿插干扰）</span>
+        </label>
+        <label class="chk-row">
+          <input type="checkbox" id="cGil" checked onchange="recalc()">
+          <span><strong>防线 ④：vLLM V1 / SGLang 零 GIL 独立进程分词 + 断连早停</strong>（消除 +18ms 毛刺并回收 11% 算力）</span>
+        </label>
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📈 单条请求内部逐 Token 步间延迟 (ITL_i) 实时波形图</span><span data-lang="en">📈 Live Per-Token Inter-Token Latency (ITL_i) Waveform</span></h2>
+        <svg id="waveChart" viewBox="0 0 540 220" width="100%" style="background:#090d16;border-radius:10px;border:1px solid #1e293b;"></svg>
+        <table>
+          <thead>
+            <tr>
+              <th>核心指标 / Metric</th>
+              <th>数学定义与口径</th>
+              <th>当前实测值</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>请求级平均步耗 (Mean TPOT)</td>
+              <td>(E2EL - TTFT) / (S_out - 1) [先求平均，掩盖尖刺!]</td>
+              <td id="tTpot" style="color:#38bdf8;font-weight:700;">11.8 ms</td>
+            </tr>
+            <tr>
+              <td>客户端逐词分位数 (P99 ITL)</td>
+              <td>P99(t_i - t_{i-1}) [用户肉眼真实卡顿感!]</td>
+              <td id="tItl" style="color:#10b981;font-weight:700;">13.4 ms (丝滑达标 ✅)</td>
+            </tr>
+            <tr>
+              <td>端到端总延迟 (P99 E2EL)</td>
+              <td>TTFT + (S_out - 1) × TPOT</td>
+              <td id="tE2el">6.35 s (TTFT = 320 ms)</td>
+            </tr>
+            <tr>
+              <td>双 SLA Goodput 与有效成本</td>
+              <td>Cost_raw / Goodput%</td>
+              <td id="tGoodput" style="color:#10b981;font-weight:700;">99.6% ($0.024 / 1M)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const okProxy = document.getElementById('cProxy').checked;
+      const okGate = document.getElementById('cGate').checked;
+      const okPd = document.getElementById('cPd').checked;
+      const okGil = document.getElementById('cGil').checked;
+
+      let baseStep = 11.4 + (okGil ? 0 : 4.2);
+      let p99Itl = 13.4;
+      if (!okGil) p99Itl += 18.0;
+      if (!okPd) p99Itl += 42.0;
+      if (!okGate) p99Itl = Math.max(p99Itl, 320.0);
+      if (!okProxy) p99Itl = Math.max(p99Itl, 520.0);
+
+      const meanTpot = baseStep + (okPd ? 0.4 : 2.2) + (okGate ? 0 : 0.8);
+      const ttftMs = 320 + (okPd ? 0 : 680) + (okGate ? 0 : 420) + (okGil ? 0 : 120);
+      const e2elS = (ttftMs / 1000.0) + 511 * (meanTpot / 1000.0);
+
+      let goodput = 99.6;
+      if (!okProxy) goodput -= 24.0;
+      if (!okGate) goodput -= 14.0;
+      if (!okPd) goodput -= 11.0;
+      if (!okGil) goodput -= 4.6;
+      goodput = Math.max(42.0, goodput);
+
+      const gpus = (okProxy && okGate && okPd && okGil) ? 32 : Math.round(32 * (99.6 / goodput) * (okPd ? 1.0 : 1.35) / 4) * 4;
+      const effCost = (0.024 * (gpus / 32.0) * (99.6 / goodput)).toFixed(3);
+      const savedM = ((80 - gpus) * 0.072).toFixed(2);
+
+      document.getElementById('kpiItl').textContent = p99Itl.toFixed(1) + ' ms';
+      document.getElementById('kpiGoodput').textContent = goodput.toFixed(1) + '%';
+      document.getElementById('kpiEffCost').textContent = '$' + effCost + ' / 1M';
+      document.getElementById('kpiGpus').textContent = gpus + '× H200';
+
+      document.getElementById('tTpot').textContent = meanTpot.toFixed(1) + ' ms (看似正常)';
+      document.getElementById('tItl').innerHTML = p99Itl <= 18.0
+        ? '<span style="color:#10b981;">' + p99Itl.toFixed(1) + ' ms (≤18ms 丝滑达标 ✅)</span>'
+        : '<span style="color:#f43f5e;">' + p99Itl.toFixed(1) + ' ms (严重卡顿违约 ✕)</span>';
+      document.getElementById('tE2el').textContent = e2elS.toFixed(2) + ' s (P99 TTFT = ' + ttftMs + ' ms)';
+      document.getElementById('tGoodput').textContent = goodput.toFixed(1) + '% ($' + effCost + ' / 1M · 省 $' + savedM + 'M)';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① 均值陷阱: 请求平均 TPOT = <strong>' + meanTpot.toFixed(1) + ' ms</strong>，但真实逐词 P99 ITL = <strong>' + p99Itl.toFixed(1) + ' ms</strong> (相差 ' + (p99Itl / meanTpot).toFixed(1) + ' 倍!)<br>' +
+        '② 端到端公式: E2EL = TTFT(' + ttftMs + 'ms) + 511 × TPOT(' + meanTpot.toFixed(1) + 'ms) = <strong>' + e2elS.toFixed(2) + ' s</strong><br>' +
+        '③ 有效词成本: Cost_eff = Cost_raw / Goodput(' + goodput.toFixed(1) + '%) = <strong>$' + effCost + ' / 1M Tokens</strong>';
+
+      // Build waveform points across 24 token steps
+      let pts = [];
+      for (let i = 0; i < 24; i++) {
+        let x = 50 + i * 20;
+        let ms = 12.0;
+        if (!okGil && i % 3 === 1) ms += 18.0;
+        if (!okPd && (i === 5 || i === 13 || i === 20)) ms += 42.0;
+        if (!okGate && i === 10) ms = 140.0;
+        if (!okProxy && i === 16) ms = 165.0;
+        let y = 180 - Math.min(140, Math.round(ms));
+        pts.push(x + ',' + y);
+      }
+
+      document.getElementById('waveChart').innerHTML = `
+        <text x="18" y="24" fill="#94a3b8" font-size="12" font-weight="700">单请求内部 Token 1..24 逐词耗时波形 (绿虚线: P99 ITL ≤ 18ms SLA 红线)</text>
+        <line x1="45" y1="180" x2="520" y2="180" stroke="#475569"/>
+        <line x1="45" y1="162" x2="520" y2="162" stroke="#10b981" stroke-dasharray="4 3"/>
+        <text x="435" y="156" fill="#6ee7b7" font-size="10.5">18ms SLA 红线</text>
+        <polyline fill="none" stroke="${p99Itl <= 18 ? '#10b981' : '#f43f5e'}" stroke-width="2.5" points="${pts.join(' ')}"/>
+        ${!okGate ? '<text x="215" y="42" fill="#fda4af" font-size="11" font-weight="700">⚡ HBM 98% 抢占重算 (+320ms)</text>' : ''}
+        ${!okProxy ? '<text x="330" y="28" fill="#fbbf24" font-size="11" font-weight="700">⚡ Nginx 4KB 缓冲扣留 (+520ms)</text>' : ''}
+        <text x="50" y="204" fill="#94a3b8" font-size="11">Token #1 ➔ Token #24 · 全开四道防线时波形紧贴 12~13.4ms 平滑直线</text>
+      `;
+    }
+    recalc();
+  </script>
+</body>
+</html>
