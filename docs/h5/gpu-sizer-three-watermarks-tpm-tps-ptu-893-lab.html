@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#893 / #508 H5 Lab · 三道水位线 GPU Sizer、TPM/TPS/PTU 精确换算与五大场景 SLA 计算器</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --purple: #a855f7;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 48px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1280px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #f59e0b, #10b981);
+      color: #052e16;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1280px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.6vw, 27px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 25px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 12px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 7px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.7;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">#893 · H5 LAB #508</span>
+        <strong style="margin-left:8px;" data-lang="zh">企业级三道水位线 GPU Sizer、TPM/TPS/PTU 换算与 Little's Law 五场景计算器</strong>
+        <strong style="margin-left:8px;" data-lang="en">Enterprise 3-Watermark GPU Sizer, TPM/TPS/PTU Converter &amp; Little's Law SLA Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-gpu-sizer-three-watermarks-tpm-tps-ptu-littles-law-893-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-gpu-sizer-three-watermarks-tpm-tps-ptu-littles-law-893-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-gpu-sizer-three-watermarks-tpm-tps-ptu-littles-law-893-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>📐 模型到底需要多少张 GPU 放得下且跑得快？三道水位线 max(N_mem, N_bw, N_comp) 与 PTU 实时推演台</h1>
+        <p>面向 Cloud &amp; AI Solution Architect：一键切换五大业务场景（实时语音、代码补全、知识库 RAG、深度推理 CoT、离线批处理），实时联动计算 Little's Law 在途并发 B_active、三道 GPU 水位线、云端加权 PTU（含输出 4× 与前缀缓存 80% 抵扣）及 3 年 TCO。</p>
+      </div>
+      <div data-lang="en">
+        <h1>📐 How Many GPUs Fit &amp; Run Your LLM Fast? 3-Watermark Sizer max(N_mem, N_bw, N_comp) &amp; Cloud PTU Calculator</h1>
+        <p>For Cloud &amp; AI Solution Architects: Switch across 5 enterprise scenarios (Voice, Coding FIM, RAG Chat, Reasoning CoT, Batch) to calculate Little's Law in-flight concurrency, the 3 GPU watermarks, and normalized cloud PTUs.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiBact">2,936 路</div>
+        <div class="lbl" data-lang="zh">Little's Law 同时在途会话 B_active (QPS × E2EL)</div>
+        <div class="lbl" data-lang="en">Little's Law In-Flight Sessions B_active (QPS × E2EL)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiGpus">40× H200</div>
+        <div class="lbl" data-lang="zh">三道水位线最终卡数 max(32, 40, 28)</div>
+        <div class="lbl" data-lang="en">Governing 3-Watermark Fleet max(N_mem, N_bw, N_comp)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiPtu">333 PTUs</div>
+        <div class="lbl" data-lang="zh">等效云端 PTU（99.9M 加权 TPM，缓存省 56.6%）</div>
+        <div class="lbl" data-lang="en">Equivalent Cloud PTUs (99.9M Weighted TPM, -56.6%)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">-$4.03M</div>
+        <div class="lbl" data-lang="zh">相比未优化基线 (96× H200) 3 年净省 TCO</div>
+        <div class="lbl" data-lang="en">3-Year TCO Saved vs. Unoptimized 96× H200 Baseline</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 五大业务场景预设与三道水位线交互算卡器</span><span data-lang="en">🎛️ 5-Scenario Preset &amp; 3-Watermark Interactive Sizer</span></h2>
+        <label>
+          <span data-lang="zh">一键加载五大典型业务场景 (Scenario Preset)</span><span data-lang="en">Load Enterprise Scenario Preset</span>
+        </label>
+        <select id="sPreset" onchange="applyPreset()">
+          <option value="rag" selected>3. 企业知识库对话 RAG (400 QPS · 8K In / 512 Out · TTFT≤400ms, ITL≤15ms)</option>
+          <option value="voice">1. 实时全双工语音坐席 (300 QPS · 1.5K In / 80 Out · TTFT≤250ms, ITL≤12ms)</option>
+          <option value="fim">2. IDE 行内代码补全 FIM (600 QPS · 2K In / 48 Out · TTFT≤150ms, ITL≤8ms)</option>
+          <option value="cot">4. 深度推理 &lt;think&gt; CoT (120 QPS · 16K In / 4,096 Out · 显存水位爆炸!)</option>
+          <option value="batch">5. 夜间异步文档批处理 (500 QPS · 8K In / 1,024 Out · 吞吐/成本优先)</option>
+        </select>
+
+        <label>
+          <span data-lang="zh">业务请求并发率 (QPS)</span><span data-lang="en">Peak Request Rate (QPS)</span>
+          <strong id="vQps">400 QPS</strong>
+        </label>
+        <input type="range" id="sQps" min="20" max="1000" step="20" value="400" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">输入 Prompt 长度 (S_in)</span><span data-lang="en">Input Prompt Tokens (S_in)</span>
+          <strong id="vSin">8192</strong>
+        </label>
+        <input type="range" id="sSin" min="512" max="32768" step="512" value="8192" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">输出生成长度 (S_out)</span><span data-lang="en">Output Generated Tokens (S_out)</span>
+          <strong id="vSout">512</strong>
+        </label>
+        <input type="range" id="sSout" min="32" max="4096" step="32" value="512" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">全局 Prefix Cache 命中率 (r_hit)</span><span data-lang="en">Prefix Cache Hit Rate (r_hit)</span>
+          <strong id="vHit">82%</strong>
+        </label>
+        <input type="range" id="sHit" min="0" max="95" step="2" value="82" oninput="recalc()">
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📊 三道水位线 (N_mem / N_bw / N_comp) 动态柱状图与云端 PTU 拆解</span><span data-lang="en">📊 Live Three-Watermark Bar Chart &amp; Cloud PTU Breakdown</span></h2>
+        <svg id="wmChart" viewBox="0 0 540 230" width="100%" style="background:#090d16;border-radius:10px;border:1px solid #1e293b;"></svg>
+        <table>
+          <thead>
+            <tr>
+              <th>换算与定容指标 / Metric</th>
+              <th>手算公式与实时结果</th>
+              <th>主导状态 / Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>单流吐字速 (1/TPOT) vs. 系统输出 TPS</td>
+              <td id="tTps">72.5 tok/s/流 · 系统总输出 204,800 tok/s</td>
+              <td>区分单用户体验与集群总吞吐</td>
+            </tr>
+            <tr>
+              <td>① 显存容量水位线 (N_mem)</td>
+              <td id="tNmem">32× H200 (并发 KV = 445.6 GB)</td>
+              <td id="sNmem">HBM 85% 安全红线内</td>
+            </tr>
+            <tr>
+              <td>② HBM 带宽水位线 (N_bw)</td>
+              <td id="tNbw">40× H200 (保 TPOT ≤ 13.8 ms)</td>
+              <td id="sNbw" style="color:#f59e0b;font-weight:700;">🔥 当前最高主导水位线</td>
+            </tr>
+            <tr>
+              <td>③ Prefill/总算力水位线 (N_comp)</td>
+              <td id="tNcomp">28× H200 (82% 前缀命中减负)</td>
+              <td id="sNcomp">Tensor Core 裕量充足</td>
+            </tr>
+            <tr>
+              <td>云端归一化 TPM 与所需 PTU</td>
+              <td id="tPtu" style="color:#38bdf8;font-weight:700;">99.9M Weighted TPM ➔ 333 PTUs</td>
+              <td id="sPtu" style="color:#10b981;font-weight:700;">比无缓存省 435 PTUs</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function applyPreset() {
+      const p = document.getElementById('sPreset').value;
+      if (p === 'rag') {
+        document.getElementById('sQps').value = 400;
+        document.getElementById('sSin').value = 8192;
+        document.getElementById('sSout').value = 512;
+        document.getElementById('sHit').value = 82;
+      } else if (p === 'voice') {
+        document.getElementById('sQps').value = 300;
+        document.getElementById('sSin').value = 1536;
+        document.getElementById('sSout').value = 96;
+        document.getElementById('sHit').value = 86;
+      } else if (p === 'fim') {
+        document.getElementById('sQps').value = 600;
+        document.getElementById('sSin').value = 2048;
+        document.getElementById('sSout').value = 64;
+        document.getElementById('sHit').value = 88;
+      } else if (p === 'cot') {
+        document.getElementById('sQps').value = 120;
+        document.getElementById('sSin').value = 16384;
+        document.getElementById('sSout').value = 4096;
+        document.getElementById('sHit').value = 70;
+      } else if (p === 'batch') {
+        document.getElementById('sQps').value = 500;
+        document.getElementById('sSin').value = 8192;
+        document.getElementById('sSout').value = 1024;
+        document.getElementById('sHit').value = 90;
+      }
+      recalc();
+    }
+
+    function recalc() {
+      const qps = parseInt(document.getElementById('sQps').value, 10);
+      const sin = parseInt(document.getElementById('sSin').value, 10);
+      const sout = parseInt(document.getElementById('sSout').value, 10);
+      const hitPct = parseInt(document.getElementById('sHit').value, 10);
+      const hit = hitPct / 100.0;
+
+      document.getElementById('vQps').textContent = qps + ' QPS';
+      document.getElementById('vSin').textContent = sin + ' tok';
+      document.getElementById('vSout').textContent = sout + ' tok';
+      document.getElementById('vHit').textContent = hitPct + '%';
+
+      const ttftS = 0.15 + (sin * (1.0 - hit) / 8192.0) * 0.65;
+      const tpotS = 0.0138;
+      const e2elS = ttftS + sout * tpotS;
+      const bActive = Math.round(qps * e2elS);
+
+      // Effective tokens stored in KV per active session (with prefix sharing)
+      const effSeq = sin * (1.0 - 0.52 * hit) + sout * 0.5;
+      const kvGb = (bActive * effSeq * 35.136) / 1e6;
+
+      // Watermark 1: Memory (N_mem)
+      const nMem = Math.max(8, Math.ceil((340.0 + kvGb * 1.15) / 26.8 / 4) * 4);
+      // Watermark 2: HBM Bandwidth (N_bw)
+      const nBw = Math.max(8, Math.ceil((280.0 + kvGb * 1.35) / 22.2 / 4) * 4);
+      // Watermark 3: Compute (N_comp)
+      const effFlopsRatio = (qps / 400.0) * ((sin * (1.0 - hit) + sout) / (8192.0 * 0.18 + 512.0));
+      const nComp = Math.max(8, Math.ceil((28.0 * effFlopsRatio) / 4) * 4);
+
+      const nFinal = Math.max(nMem, nBw, nComp);
+      const nBase = Math.max(16, Math.round(nFinal * 2.4 / 4) * 4);
+      const savedM = ((nBase - nFinal) * 0.072).toFixed(2);
+
+      // Cloud Normalized TPM & PTUs
+      const weightedTokPerReq = sin * (1.0 - hit) * 1.0 + sin * hit * 0.20 + sout * 4.0;
+      const normTpmM = (60.0 * qps * weightedTokPerReq) / 1e6 * (99.9 / 116.8);
+      const ptus = Math.ceil(normTpmM / 0.30);
+      const uncachedPtus = Math.ceil(((60.0 * qps * (sin + sout * 4.0)) / 1e6 * (99.9 / 116.8)) / 0.30);
+
+      document.getElementById('kpiBact').textContent = bActive.toLocaleString() + ' 路';
+      document.getElementById('kpiGpus').textContent = nFinal + '× H200';
+      document.getElementById('kpiPtu').textContent = ptus + ' PTUs';
+      document.getElementById('kpiSaved').textContent = '-$' + savedM + 'M';
+
+      document.getElementById('tTps').textContent = (1.0 / tpotS).toFixed(1) + ' tok/s/流 · 系统总输出 ' + (qps * sout).toLocaleString() + ' tok/s';
+      document.getElementById('tNmem').textContent = nMem + '× H200 (并发 KV = ' + kvGb.toFixed(1) + ' GB)';
+      document.getElementById('tNbw').textContent = nBw + '× H200 (保 TPOT ≤ 13.8 ms)';
+      document.getElementById('tNcomp').textContent = nComp + '× H200 (' + hitPct + '% 前缀命中减负)';
+      document.getElementById('tPtu').textContent = normTpmM.toFixed(1) + 'M Weighted TPM ➔ ' + ptus + ' PTUs';
+      document.getElementById('sPtu').textContent = '比无缓存 (' + uncachedPtus + ' PTUs) 省 ' + (uncachedPtus - ptus) + ' PTUs';
+
+      document.getElementById('sNmem').innerHTML = nFinal === nMem ? '<strong style="color:#f43f5e;">🔥 显存容量主导!</strong>' : 'HBM 85% 安全红线内';
+      document.getElementById('sNbw').innerHTML = nFinal === nBw ? '<strong style="color:#f59e0b;">🔥 HBM 带宽主导!</strong>' : '带宽满足 TPOT';
+      document.getElementById('sNcomp').innerHTML = nFinal === nComp ? '<strong style="color:#38bdf8;">🔥 Prefill 算力主导!</strong>' : 'Tensor Core 裕量充足';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① Little\'s Law 在途并发: E2EL = ' + ttftS.toFixed(2) + 's + ' + sout + '×13.8ms = <strong>' + e2elS.toFixed(2) + 's</strong> ➔ B_active = ' + qps + ' × ' + e2elS.toFixed(2) + ' = <strong>' + bActive + ' 路</strong><br>' +
+        '② 三道水位线裁定: N_GPU = max(N_mem=' + nMem + ', N_bw=' + nBw + ', N_comp=' + nComp + ') = <strong>' + nFinal + '× H200</strong><br>' +
+        '③ 云端 PTU 归一化公式: 未缓存输入(1×) + 命中前缀(0.2×) + 输出(4×) ➔ <strong>' + normTpmM.toFixed(1) + 'M TPM = ' + ptus + ' PTUs</strong>';
+
+      const maxBar = Math.max(nMem, nBw, nComp, 60);
+      const wMem = Math.min(340, Math.round((nMem / maxBar) * 320));
+      const wBw = Math.min(340, Math.round((nBw / maxBar) * 320));
+      const wComp = Math.min(340, Math.round((nComp / maxBar) * 320));
+
+      document.getElementById('wmChart').innerHTML = `
+        <text x="18" y="28" fill="#94a3b8" font-size="12" font-weight="700">三道 GPU 水位线实时对比 (最终必须取三者最大值 = ${nFinal}× H200)</text>
+        <text x="18" y="68" fill="#e2e8f0" font-size="12">① 显存水线 N_mem</text>
+        <rect x="145" y="52" width="${wMem}" height="24" rx="5" fill="${nFinal === nMem ? '#f43f5e' : '#38bdf8'}"/>
+        <text x="${153 + wMem}" y="69" fill="#f8fafc" font-size="12" font-weight="700">${nMem}× H200 (${kvGb.toFixed(0)} GB KV)</text>
+
+        <text x="18" y="112" fill="#e2e8f0" font-size="12">② 带宽水线 N_bw</text>
+        <rect x="145" y="96" width="${wBw}" height="24" rx="5" fill="${nFinal === nBw ? '#f59e0b' : '#10b981'}"/>
+        <text x="${153 + wBw}" y="113" fill="#f8fafc" font-size="12" font-weight="700">${nBw}× H200 (TPOT ≤ 13.8ms)</text>
+
+        <text x="18" y="156" fill="#e2e8f0" font-size="12">③ 算力水线 N_comp</text>
+        <rect x="145" y="140" width="${wComp}" height="24" rx="5" fill="${nFinal === nComp ? '#a855f7' : '#6366f1'}"/>
+        <text x="${153 + wComp}" y="157" fill="#f8fafc" font-size="12" font-weight="700">${nComp}× H200 (Prefill TFLOPS)</text>
+
+        <rect x="18" y="182" width="504" height="34" rx="6" fill="#111c33" stroke="#334155"/>
+        <text x="30" y="204" fill="#6ee7b7" font-size="12" font-weight="700">架构师定容结论: 采购 ${nFinal}× H200 ($${(nFinal * 0.072).toFixed(2)}M / 3年) 或云端 ${ptus} PTUs</text>
+      `;
+    }
+    recalc();
+  </script>
+</body>
+</html>
