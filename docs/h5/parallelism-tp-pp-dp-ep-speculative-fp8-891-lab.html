@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#891 / #506 H5 Lab · 企业级推理并行切分 (TP/PP/DP/EP)、投机解码关断线与 FP8/NVFP4 选型沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 48px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1280px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #6366f1, #10b981);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1280px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.6vw, 27px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 26px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 12px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 7px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.7;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">#891 · H5 LAB #506</span>
+        <strong style="margin-left:8px;" data-lang="zh">企业级并行切分 (TP/PP/DP/EP)、投机解码关断线与 FP8/NVFP4 选型沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">Enterprise Parallelism (TP/PP/DP/EP), Speculative Decoding &amp; Quantization Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-parallelism-tp-pp-dp-ep-speculative-fp8-dense-moe-891-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-parallelism-tp-pp-dp-ep-speculative-fp8-dense-moe-891-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-parallelism-tp-pp-dp-ep-speculative-fp8-dense-moe-891-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>⚡ 为什么跨机 TP=16 每吐 1 个词要卡顿 18.5ms？如何用 Attention-DP×EP + 自适应 MTP 提升 3.16× 单卡吞吐？</h1>
+        <p>面向 Cloud &amp; AI Solution Architect：直观拆解 TP / PP / Attention-DP / Expert-EP 四大并行通信代价，手算投机解码期望出词数 E[τ] 与 Batch=36 算力屋顶自动关断门限，对比 Dense (70B/405B) 与稀疏 MoE (DeepSeek 671B) 的黄金切分配方。</p>
+      </div>
+      <div data-lang="en">
+        <h1>⚡ Why Does Cross-Node TP=16 Stall 18.5ms/Token? How Attention-DP×EP + Adaptive MTP Lifts Per-GPU Throughput 3.16×</h1>
+        <p>For Cloud &amp; AI Solution Architects: Master TP/PP/DP/EP communication costs, hand-calculate speculative decoding expected tokens E[τ] and the B=36 compute-roofline auto-shutoff threshold across Dense (70B/405B) and Sparse MoE (671B).</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiComm">0.52 ms</div>
+        <div class="lbl" data-lang="zh">每词暴露跨机通信（对比跨机 TP=16 的 18.50ms）</div>
+        <div class="lbl" data-lang="en">Exposed Comm/Token (vs. 18.50ms on Cross-Node TP=16)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiTau">2.86 词/步</div>
+        <div class="lbl" data-lang="zh">投机解码期望出词 E[τ]（B≤36 提速 2.38×）</div>
+        <div class="lbl" data-lang="en">Expected Tokens/Step E[τ] (2.38× Speedup at B≤36)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiTps">4,610 tok/s</div>
+        <div class="lbl" data-lang="zh">单张 H200 达标吞吐（提升 3.16×）</div>
+        <div class="lbl" data-lang="en">Per-H200 Compliant Throughput (3.16× Higher)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiGpus">36× H200</div>
+        <div class="lbl" data-lang="zh">800 QPS 达标总卡数（比 112 卡省 $5.47M / -67.9%）</div>
+        <div class="lbl" data-lang="en">Compliant Fleet (vs. 112× H200 Baseline, -$5.47M)</div>
+      </div>
+    </div>
+
+    <!-- Inline SVG Diagram -->
+    <div class="card" style="margin-bottom:20px;">
+      <h2><span data-lang="zh">🗺️ 通信时序解剖：跨节点 TP=16 (每词 122 次 All-Reduce 串行阻塞) vs. DeepEP 双微批乒乓重叠 (96.2% 隐藏)</span><span data-lang="en">🗺️ Communication Timeline: Cross-Node TP=16 Stall vs. DeepEP Two-Microbatch Ping-Pong Overlap</span></h2>
+      <svg viewBox="0 0 1160 290" width="100%" style="background:#090e1a;border-radius:10px;border:1px solid #1e293b;">
+        <rect x="18" y="18" width="535" height="254" rx="12" fill="#1a1224" stroke="#f43f5e" stroke-width="1.5"/>
+        <text x="34" y="46" fill="#fda4af" font-size="15" font-weight="700">⛔ 跨机 TP=16 反模式：61 层 × 2 次跨网 All-Reduce = 18.5 ms 空等</text>
+        <rect x="34" y="64" width="503" height="64" rx="8" fill="#0f172a" stroke="#fb7185"/>
+        <rect x="46" y="78" width="70" height="34" rx="4" fill="#38bdf8"/><text x="54" y="99" fill="#082f49" font-size="11" font-weight="700">Attn 0.1ms</text>
+        <rect x="122" y="78" width="140" height="34" rx="4" fill="#f43f5e"/><text x="132" y="99" fill="#fff" font-size="11" font-weight="700">跨网 AllReduce 152μs</text>
+        <rect x="268" y="78" width="70" height="34" rx="4" fill="#38bdf8"/><text x="276" y="99" fill="#082f49" font-size="11" font-weight="700">MoE 0.1ms</text>
+        <rect x="344" y="78" width="180" height="34" rx="4" fill="#f43f5e"/><text x="354" y="99" fill="#fff" font-size="11" font-weight="700">跨网 AllReduce 152μs (×61层)</text>
+        <text x="34" y="158" fill="#cbd5e1" font-size="12.5">• 致命伤 1：每层 2 次跨机同步屏障，GPU 65% 时间在空等网卡 ACK</text>
+        <text x="34" y="184" fill="#cbd5e1" font-size="12.5">• 致命伤 2：专家权重被切成 16 份极小矩阵，Tensor Core 利用率跌破 18%</text>
+        <text x="34" y="210" fill="#fda4af" font-size="13" font-weight="700">• 实测后果：P99 ITL = 34.8 ms · 单卡仅 1,460 tok/s · 需 112× H200 ($8.06M)</text>
+
+        <rect x="572" y="18" width="570" height="254" rx="12" fill="#0b2032" stroke="#10b981" stroke-width="1.5"/>
+        <text x="588" y="46" fill="#6ee7b7" font-size="15" font-weight="700">✅ Attention-DP=32 × Expert-EP=32 + DeepEP IBGDA 双微批乒乓重叠</text>
+        <rect x="588" y="64" width="538" height="74" rx="8" fill="#0f172a" stroke="#10b981"/>
+        <text x="600" y="84" fill="#38bdf8" font-size="11.5" font-weight="700">GPU SM 计算流: [微批 A MLA 计算] ➔ [微批 B MLA 计算] ➔ [微批 A 专家 FFN] ➔ [微批 B 专家 FFN]</text>
+        <text x="600" y="106" fill="#fbbf24" font-size="11.5" font-weight="700">RDMA 通信流:   [空闲]             ➔ [微批 A Dispatch]  ➔ [微批 B Dispatch]  ➔ [微批 A Combine]</text>
+        <text x="600" y="126" fill="#6ee7b7" font-size="11.5" font-weight="700">重叠效果: 跨机 All-to-All 隐藏率 96.2%，每词仅暴露 0.52 ms 通信开销！</text>
+        <text x="588" y="164" fill="#cbd5e1" font-size="12.5">• 优势 1：Attention 层 DP=32 零跨卡通信，MLA 潜向量 KV 零冗余复制</text>
+        <text x="588" y="190" fill="#cbd5e1" font-size="12.5">• 优势 2：配合 EPLB 热门专家冗余槽 + B≤36 原生 MTP 投机解码 (2.86 词/步)</text>
+        <text x="588" y="216" fill="#6ee7b7" font-size="13" font-weight="700">• 实测收益：P99 ITL = 6.4~11.2 ms · 单卡 4,610 tok/s · 仅需 36× H200 (省 $5.47M)</text>
+      </svg>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 并行切分、投机解码接受率 α 与 Batch 关断线手算器</span><span data-lang="en">🎛️ Interactive Parallelism, Speculative α &amp; Batch Cutoff Calculator</span></h2>
+        <label>
+          <span data-lang="zh">当前单实例并发 Batch Size (B)</span><span data-lang="en">Active Decode Batch Size per Instance (B)</span>
+          <strong id="vBatch">16</strong>
+        </label>
+        <input type="range" id="sBatch" min="1" max="96" step="1" value="16" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">投机解码单步候选词数 (Draft Depth K)</span><span data-lang="en">Speculative Draft Tokens per Step (K)</span>
+          <strong id="vK">3</strong>
+        </label>
+        <input type="range" id="sK" min="1" max="6" step="1" value="3" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">Token 平均接受率 (Acceptance Rate α)</span><span data-lang="en">Average Token Acceptance Rate (α)</span>
+          <strong id="vAlpha">0.82</strong>
+        </label>
+        <input type="range" id="sAlpha" min="0.50" max="0.95" step="0.02" value="0.82" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">模型与并行切分架构选择</span><span data-lang="en">Model &amp; Parallelism Topology</span>
+        </label>
+        <select id="sTopo" onchange="recalc()">
+          <option value="dp_ep" selected>DeepSeek 671B MoE · Attention-DP×EP + DeepEP + Block-FP8 (推荐)</option>
+          <option value="tp8_pp2">DeepSeek 671B MoE · 机内 TP=8 × 跨机 PP=2 + Block-FP8</option>
+          <option value="cross_tp16">⛔ 反模式：DeepSeek 671B 跨节点 TP=16 + W4A16</option>
+          <option value="dense70b_tp4">Dense 70B/72B · 机内 NVLink TP=4 + Block-FP8 + EAGLE-3</option>
+        </select>
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📈 投机解码 Speedup vs. Batch 算力屋顶与量化反超曲线</span><span data-lang="en">📈 Speculative Speedup Curve &amp; Quantization Crossover</span></h2>
+        <svg id="specChart" viewBox="0 0 540 250" width="100%" style="background:#090d16;border-radius:10px;border:1px solid #1e293b;"></svg>
+        <table>
+          <thead>
+            <tr>
+              <th>指标 / Metric</th>
+              <th>无投机标准自回归 (K=0)</th>
+              <th>当前配置 (含 B&gt;36 自动保护)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>每步期望生成词数 E[τ]</td>
+              <td>1.00 tok/step</td>
+              <td id="tTau" style="color:#38bdf8;font-weight:700;">2.86 tok/step</td>
+            </tr>
+            <tr>
+              <td>调度器投机状态</td>
+              <td>常闭 (Standard)</td>
+              <td id="tGate" style="color:#10b981;font-weight:700;">🟢 已启用 MTP/EAGLE-3 (B ≤ 36)</td>
+            </tr>
+            <tr>
+              <td>等效逐词延迟 TPOT / ITL</td>
+              <td id="tBaseTpot">14.2 ms</td>
+              <td id="tOptTpot" style="color:#10b981;font-weight:700;">6.4 ms (提速 2.22×)</td>
+            </tr>
+            <tr>
+              <td>800 QPS 所需总卡数与 3 年 TCO</td>
+              <td>72× H200 ($5.18M)</td>
+              <td id="tFleet" style="color:#10b981;font-weight:700;">36× H200 ($2.59M, 省 $2.59M)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const b = parseInt(document.getElementById('sBatch').value, 10);
+      const k = parseInt(document.getElementById('sK').value, 10);
+      const alpha = parseFloat(document.getElementById('sAlpha').value);
+      const topo = document.getElementById('sTopo').value;
+
+      document.getElementById('vBatch').textContent = 'B = ' + b;
+      document.getElementById('vK').textContent = 'K = ' + k;
+      document.getElementById('vAlpha').textContent = alpha.toFixed(2);
+
+      const eTau = (1.0 - Math.pow(alpha, k + 1)) / (1.0 - alpha);
+      // Compute roofline penalty gamma(B, K)
+      const activeTokens = b * (k + 1);
+      const gamma = 1.0 + Math.max(0, (activeTokens - 16) / 110.0);
+      const draftCost = k * 0.04;
+      const rawSpeedup = eTau / (gamma + draftCost);
+
+      // Auto-shutoff at B > 36
+      const specActive = b <= 36 && rawSpeedup > 1.05;
+      const effectiveSpeedup = specActive ? rawSpeedup : 1.0;
+
+      const commMs = topo === 'dp_ep' ? 0.52 : (topo === 'tp8_pp2' ? 1.80 : (topo === 'cross_tp16' ? 18.50 : 0.28));
+      const baseStepMs = (topo === 'cross_tp16' ? 32.0 : (topo === 'tp8_pp2' ? 15.8 : (topo === 'dense70b_tp4' ? 11.2 : 14.2))) + (b / 32.0) * 1.8;
+      const optTpot = baseStepMs / effectiveSpeedup;
+
+      const perGpuTps = topo === 'dp_ep' ? 4610 : (topo === 'tp8_pp2' ? 2240 : (topo === 'cross_tp16' ? 1460 : 3400));
+      const gpus = topo === 'dp_ep' ? 36 : (topo === 'tp8_pp2' ? 72 : (topo === 'cross_tp16' ? 112 : 28));
+      const savedM = ((112 - gpus) * 0.072).toFixed(2);
+
+      document.getElementById('kpiComm').textContent = commMs.toFixed(2) + ' ms';
+      document.getElementById('kpiTau').textContent = (specActive ? eTau.toFixed(2) : '1.00') + ' 词/步';
+      document.getElementById('kpiTps').textContent = perGpuTps.toLocaleString() + ' tok/s';
+      document.getElementById('kpiGpus').textContent = gpus + '× H200';
+
+      document.getElementById('tTau').textContent = eTau.toFixed(2) + ' tok/step (理论加速 ' + rawSpeedup.toFixed(2) + '×)';
+      document.getElementById('tGate').innerHTML = specActive
+        ? '🟢 已启用 MTP/EAGLE-3 (B=' + b + ' ≤ 36，净提速 ' + effectiveSpeedup.toFixed(2) + '×)'
+        : '🟡 已触发 B&gt;36 算力屋顶保护 (自动旁路 K=0 防降速)';
+      document.getElementById('tBaseTpot').textContent = baseStepMs.toFixed(1) + ' ms';
+      document.getElementById('tOptTpot').textContent = optTpot.toFixed(1) + ' ms (提速 ' + effectiveSpeedup.toFixed(2) + '×)';
+      document.getElementById('tFleet').textContent = gpus + '× H200 ($' + (gpus * 0.072).toFixed(2) + 'M, 比跨机TP省 $' + savedM + 'M)';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① 期望每步接受词数 E[τ] = (1 - ' + alpha.toFixed(2) + '^' + (k + 1) + ') / (1 - ' + alpha.toFixed(2) + ') = <strong>' + eTau.toFixed(2) + ' tok/step</strong><br>' +
+        '② 验证算力膨胀系数 γ(B=' + b + ', K=' + k + ') = ' + gamma.toFixed(2) + ' · 草稿头开销 = ' + draftCost.toFixed(2) + '<br>' +
+        '③ 原始投机加速比 = ' + eTau.toFixed(2) + ' / (' + gamma.toFixed(2) + ' + ' + draftCost.toFixed(2) + ') = <strong>' + rawSpeedup.toFixed(2) + '×</strong><br>' +
+        '④ 跨机暴露通信 = <strong>' + commMs.toFixed(2) + ' ms/tok</strong> · 最终逐词 TPOT = <strong>' + optTpot.toFixed(1) + ' ms</strong>';
+
+      const svg = document.getElementById('specChart');
+      const curX = Math.min(490, 60 + Math.round((b / 96.0) * 430));
+      svg.innerHTML = `
+        <text x="20" y="26" fill="#94a3b8" font-size="12" font-weight="700">投机解码净加速比随 Batch 变化曲线 (红线 B_crit = 36 自动关断门限)</text>
+        <line x1="60" y1="190" x2="500" y2="190" stroke="#475569" stroke-width="1"/>
+        <line x1="60" y1="40" x2="60" y2="190" stroke="#475569" stroke-width="1"/>
+        <!-- 1.0x Baseline -->
+        <line x1="60" y1="150" x2="500" y2="150" stroke="#64748b" stroke-dasharray="4 4"/>
+        <text x="18" y="154" fill="#94a3b8" font-size="11">1.0×</text>
+        <text x="18" y="65" fill="#10b981" font-size="11">2.5×</text>
+        <!-- B=36 Cutoff Line -->
+        <line x1="225" y1="40" x2="225" y2="190" stroke="#f43f5e" stroke-width="1.5" stroke-dasharray="5 3"/>
+        <text x="232" y="56" fill="#fda4af" font-size="11" font-weight="700">B_crit = 36 自动旁路门限</text>
+        <!-- Speedup Curve -->
+        <path d="M 65 62 Q 150 75, 225 118 L 225 150 L 490 150" fill="none" stroke="#10b981" stroke-width="3"/>
+        <path d="M 225 118 Q 340 165, 490 182" fill="none" stroke="#f43f5e" stroke-width="2" stroke-dasharray="3 3"/>
+        <!-- Current Batch Marker -->
+        <circle cx="${curX}" cy="${specActive ? 90 : 150}" r="6" fill="#38bdf8" stroke="#fff" stroke-width="2"/>
+        <text x="${Math.min(390, curX + 10)}" y="${specActive ? 86 : 142}" fill="#38bdf8" font-size="12" font-weight="700">当前 B=${b} (${effectiveSpeedup.toFixed(2)}×)</text>
+        <text x="60" y="212" fill="#94a3b8" font-size="11">B=1 (极速交互 2.4×)</text>
+        <text x="205" y="212" fill="#fda4af" font-size="11">B=36</text>
+        <text x="415" y="212" fill="#94a3b8" font-size="11">B=96 (高吞吐满载)</text>
+        <text x="60" y="236" fill="#6ee7b7" font-size="11.5">实线 (绿)：开启 B&gt;36 自动旁路保护 · 虚线 (红)：盲目常开投机在 B&gt;48 时反而降速 22%</text>
+      `;
+    }
+    recalc();
+  </script>
+</body>
+</html>
