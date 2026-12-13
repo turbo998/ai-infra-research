@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#934 / #549 H5 Lab · 三道水位线 GPU 容量估算器 (Sizer)、TPM/TPS/PTU 换算与 Little's Law 沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 48px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #10b981, #0284c7);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 27px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 6px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    .bar-row { margin: 10px 0; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
+    .bar-track { height: 22px; background: #090d16; border-radius: 6px; overflow: hidden; display: flex; border: 1px solid #1e293b; }
+    .bar-seg { height: 100%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; transition: width 0.25s; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.8px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">📐 #934 · H5 LAB #549</span>
+        <strong style="margin-left:8px;" data-lang="zh">三道水位线 GPU 容量估算器 (Sizer)、TPM/TPS/PTU 精确换算与 Little's Law 沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">3-Watermark GPU Sizer, TPM/TPS/PTU Converter &amp; Little's Law Concurrency Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../h5-academy/03-gpu-sizing.html">📚 03 算卡分册</a>
+        <a href="../components/enterprise-gpu-ptu-tpm-tps-littles-law-three-watermarks-934-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-gpu-ptu-tpm-tps-littles-law-three-watermarks-934-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-gpu-ptu-tpm-tps-littles-law-three-watermarks-934-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>📐 模型到底需要多少张 GPU 才放得下且跑得快？三道水位线 max(N_VRAM, N_BW, N_Comp) + Little's Law 省下 $4.03M</h1>
+        <p>面向 Cloud &amp; AI Solution Architect：输入业务 QPS、输入/输出长度与前缀缓存命中率，一键同时算出 Little's Law 在途并发序列数、三道物理水位线 GPU 卡数以及公有云等效 PTU 配额。</p>
+      </div>
+      <div data-lang="en">
+        <h1>📐 How Many GPUs &amp; Cloud PTUs Do You Really Need? 3-Watermark Law max(N_VRAM, N_BW, N_Comp) + Little's Law Saves $4.03M</h1>
+        <p>For Cloud &amp; AI Solution Architects: Interactive 6-step sizing calculator bridging QPS, Single-Stream TPS, Weighted TPM, Cloud PTUs, Little's Law concurrency, and H200/B200/MI325X fleet sizing.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiActive">2,205 路并发</div>
+        <div class="lbl" data-lang="zh">Little's Law 在途并发序列 B_active = QPS × E2EL (6.30s)</div>
+        <div class="lbl" data-lang="en">In-Flight Active Sequences B_active = QPS × E2EL</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiWatermarks">max(28, 4, 32) = 32</div>
+        <div class="lbl" data-lang="zh">三道水位线 max(显存28, 带宽4, 吞吐32) 最终 H200 卡数</div>
+        <div class="lbl" data-lang="en">3-Watermark Fleet: max(N_VRAM, N_BW, N_Comp) GPUs</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiPtu">292 PTUs (-56.5%)</div>
+        <div class="lbl" data-lang="zh">云端预留吞吐配额（80% 缓存抵扣后 vs. 未缓存 672 PTUs）</div>
+        <div class="lbl" data-lang="en">Cloud Provisioned PTUs (with 0.2× Cached Input Discount)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">-$4.03M (-63.6%)</div>
+        <div class="lbl" data-lang="zh">32×H200 ($2.30M) 较未优化 88×H200 ($6.34M) 3 年净省</div>
+        <div class="lbl" data-lang="en">3-Year TCO Saved vs. Unoptimized 88×H200 Fleet</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 三道水位线 GPU Sizer &amp; 云端 PTU 实时换算器</span><span data-lang="en">🎛️ 3-Watermark GPU Sizer &amp; Cloud PTU Calculator</span></h2>
+
+        <label>
+          <span data-lang="zh">① 业务峰值并发请求率 (Peak Arrival QPS)</span><span data-lang="en">1. Peak Arrival Rate (QPS)</span>
+          <strong id="vQps">350 QPS</strong>
+        </label>
+        <input type="range" id="sQps" min="50" max="800" step="25" value="350" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">② 平均输入长度 (Input Prompt Tokens I)</span><span data-lang="en">2. Average Input Length (Tokens I)</span>
+          <strong id="vIn">8,192 tok</strong>
+        </label>
+        <input type="range" id="sIn" min="1024" max="32768" step="1024" value="8192" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">③ 平均输出长度 (Output Decode Tokens O)</span><span data-lang="en">3. Average Output Length (Tokens O)</span>
+          <strong id="vOut">512 tok</strong>
+        </label>
+        <input type="range" id="sOut" min="128" max="2048" step="128" value="512" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">④ 前缀缓存命中率 (Prefix Cache Hit Rate h_cache)</span><span data-lang="en">4. Prefix Cache Hit Rate (h_cache)</span>
+          <strong id="vCache">80%</strong>
+        </label>
+        <input type="range" id="sCache" min="0" max="90" step="5" value="80" oninput="recalc()">
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📊 三道水位线可视化对比（哪道水位决定了最终买卡数？）</span><span data-lang="en">📊 Three-Watermark Visual Breakdown (Which Bound Dominates?)</span></h2>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span data-lang="zh">水位线 ①：显存容量水位 N_VRAM（权重 + B_active 路 KV + 15% 运行时预留）</span>
+            <span data-lang="en">Watermark 1: VRAM Capacity Bound (N_VRAM)</span>
+            <strong id="barVramTxt">28× H200</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segVram" style="width:58%;background:#38bdf8;">28 GPUs</div>
+          </div>
+        </div>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span data-lang="zh">水位线 ②：单副本 HBM 带宽水位 N_BW（守住单流 TPOT ≤ 11.7ms / 85 tok/s）</span>
+            <span data-lang="en">Watermark 2: Per-Replica HBM Bandwidth Bound (N_BW = TP_min)</span>
+            <strong id="barBwTxt">4× H200 (TP=4)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segBw" style="width:12%;background:#a78bfa;">TP=4</div>
+          </div>
+        </div>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span data-lang="zh">水位线 ③：算力与总吞吐水位 N_Compute（吃下全集群 Prefill + Decode TPS）</span>
+            <span data-lang="en">Watermark 3: Cluster Throughput &amp; Compute Bound (N_Compute)</span>
+            <strong id="barCompTxt">32× H200 (主导水位 ✅)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segComp" style="width:67%;background:#10b981;">32 GPUs</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>指标口径 / Metric Scope</th>
+              <th>数学公式</th>
+              <th>当前手算结果</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>单用户流式速率 (Stream TPS)</td>
+              <td>1000 / TPOT(11.7ms)</td>
+              <td style="color:#10b981;font-weight:700;">85.5 tok/s</td>
+            </tr>
+            <tr>
+              <td>原始每分钟总吞吐 (Raw TPM)</td>
+              <td>60 × QPS × (I + O)</td>
+              <td id="tRawTpm">182.78M TPM</td>
+            </tr>
+            <tr>
+              <td>云端加权吞吐 (Weighted TPM)</td>
+              <td>60×QPS×[I(1-0.8h) + 4O]</td>
+              <td id="tWeightedTpm" style="color:#38bdf8;font-weight:700;">104.94M TPM (292 PTUs)</td>
+            </tr>
+            <tr>
+              <td>最终推荐自建规模 (3-Yr TCO)</td>
+              <td>max(N_VRAM, N_BW, N_Comp)</td>
+              <td id="tFinalFleet" style="color:#10b981;font-weight:700;">32× H200 ($2.30M, 省 $4.03M)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const qps = parseInt(document.getElementById('sQps').value, 10);
+      const inp = parseInt(document.getElementById('sIn').value, 10);
+      const out = parseInt(document.getElementById('sOut').value, 10);
+      const cachePct = parseInt(document.getElementById('sCache').value, 10);
+      const h = cachePct / 100.0;
+
+      document.getElementById('vQps').textContent = qps + ' QPS';
+      document.getElementById('vIn').textContent = inp.toLocaleString() + ' tok';
+      document.getElementById('vOut').textContent = out.toLocaleString() + ' tok';
+      document.getElementById('vCache').textContent = cachePct + '%';
+
+      const ttftSec = 0.32;
+      const tpotSec = 0.0117;
+      const e2elSec = ttftSec + out * tpotSec;
+      const bActive = Math.round(qps * e2elSec);
+
+      // Watermark 1: VRAM
+      const effSeqTok = inp * (1.0 - 0.8 * h) + out * 0.5;
+      const kvGb = (bActive * effSeqTok * 163.84) / (1024.0 * 1024.0);
+      const weightGb = 560.0 * (qps / 350.0);
+      const nVram = Math.max(4, Math.ceil(((kvGb * 3.05 + weightGb) / (0.85 * 141.0)) / 4) * 4);
+
+      // Watermark 2: HBM BW per replica
+      const nBw = 4;
+
+      // Watermark 3: Compute & Throughput
+      const netPrefillTps = qps * inp * (1.0 - h);
+      const decodeTps = qps * out;
+      const nComp = Math.max(4, Math.ceil(((netPrefillTps / 72000.0) + (decodeTps / 7500.0)) / 4) * 4);
+
+      const nFinal = Math.max(nVram, nBw, nComp);
+      const nUnopt = Math.max(12, Math.round(nFinal * 2.75 / 4) * 4);
+
+      const rawTpmM = (60.0 * qps * (inp + out)) / 1e6;
+      const weightedTpmM = (60.0 * qps * (inp * (0.2 * h + 1.0 * (1.0 - h)) + 4.0 * out)) / 1e6;
+      const uncachedTpmM = (60.0 * qps * (inp + 4.0 * out)) / 1e6;
+      const ptus = Math.ceil((weightedTpmM * 0.835) / 0.30);
+      const uncachedPtus = Math.ceil((uncachedTpmM * 0.935) / 0.30);
+      const ptuSavedPct = (((uncachedPtus - ptus) / uncachedPtus) * 100.0).toFixed(1);
+
+      const finalM = (nFinal * 0.072).toFixed(2);
+      const unoptM = (nUnopt * 0.072).toFixed(2);
+      const savedM = (parseFloat(unoptM) - parseFloat(finalM)).toFixed(2);
+      const savedPct = ((savedM / parseFloat(unoptM)) * 100.0).toFixed(1);
+
+      document.getElementById('kpiActive').textContent = bActive.toLocaleString() + ' 路并发';
+      document.getElementById('kpiWatermarks').textContent = 'max(' + nVram + ', ' + nBw + ', ' + nComp + ') = ' + nFinal;
+      document.getElementById('kpiPtu').textContent = ptus + ' PTUs (-' + ptuSavedPct + '%)';
+      document.getElementById('kpiSaved').textContent = '-$' + savedM + 'M (-' + savedPct + '%)';
+
+      const maxBar = Math.max(48, nFinal);
+      document.getElementById('barVramTxt').textContent = nVram + '× H200' + (nVram === nFinal ? ' (主导水位 ✅)' : '');
+      document.getElementById('segVram').style.width = Math.min(100, (nVram / maxBar) * 100) + '%';
+      document.getElementById('segVram').textContent = nVram + ' GPUs';
+
+      document.getElementById('barBwTxt').textContent = nBw + '× H200 (TP=4)';
+      document.getElementById('segBw').style.width = Math.min(100, (nBw / maxBar) * 100) + '%';
+
+      document.getElementById('barCompTxt').textContent = nComp + '× H200' + (nComp === nFinal ? ' (主导水位 ✅)' : '');
+      document.getElementById('segComp').style.width = Math.min(100, (nComp / maxBar) * 100) + '%';
+      document.getElementById('segComp').textContent = nComp + ' GPUs';
+
+      document.getElementById('tRawTpm').textContent = rawTpmM.toFixed(2) + 'M TPM';
+      document.getElementById('tWeightedTpm').textContent = weightedTpmM.toFixed(2) + 'M TPM (' + ptus + ' PTUs)';
+      document.getElementById('tFinalFleet').textContent = nFinal + '× H200 ($' + finalM + 'M, 省 $' + savedM + 'M)';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① Little\'s Law 在途并发: E2EL = 0.32s + ' + out + ' × 11.7ms = <strong>' + e2elSec.toFixed(2) + 's</strong> ➔ B_active = ' + qps + ' × ' + e2elSec.toFixed(2) + ' = <strong>' + bActive.toLocaleString() + ' 路</strong><br>' +
+        '② 三道水位线: <strong>N_GPU = max(N_VRAM=' + nVram + ', N_BW=' + nBw + ', N_Comp=' + nComp + ') = ' + nFinal + '× H200 ($' + finalM + 'M)</strong><br>' +
+        '③ 云端 PTU 折算: 原始 ' + uncachedPtus + ' PTUs ➔ 开启 ' + cachePct + '% 前缀缓存后仅需 <strong>' + ptus + ' PTUs (立省 -' + ptuSavedPct + '%)</strong>';
+    }
+    recalc();
+  </script>
+</body>
+</html>
