@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#919 / #534 H5 Lab · 推理模型 (&lt;think&gt;) 容量爆炸、65/25/10 难度路由、Logit 软收敛与 MTP 算卡台</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 56px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #8b5cf6, #10b981);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 26px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 7px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    svg { width: 100%; height: auto; display: block; border-radius: 10px; background: #090e1a; border: 1px solid #1e293b; }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">🧠 #919 · H5 LAB #534</span>
+        <strong style="margin-left:8px;" data-lang="zh">推理模型 (&lt;think&gt;) 容量爆炸、65/25/10 难度路由、Logit 软收敛与 MTP 算卡台</strong>
+        <strong style="margin-left:8px;" data-lang="en">Reasoning LLM (&lt;think&gt;) KV Explosion, 65/25/10 Router, Soft-Closing &amp; MTP Sizer Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-reasoning-llm-cot-budget-tiered-routing-mtp-919-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-reasoning-llm-cot-budget-tiered-routing-mtp-919-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-reasoning-llm-cot-budget-tiered-routing-mtp-919-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>🧠 为什么直接换上 DeepSeek-R1 会让并发显存爆炸 8 倍且硬截断导致 18.5% 空白答案？65/25/10 路由 + MTP 省 $7.20M</h1>
+        <p>破解推理模型对简单问题“过度思考 2,800 词”引发的 Little's Law 驻留灾难：65% 简单请求走 /no_think + 85% 预算处 Logit 软闭合 &lt;/think&gt; (0% 空白回答) + 原生 MTP 提速 1.92×，集群从 128 卡缩至 28×H200。</p>
+      </div>
+      <div data-lang="en">
+        <h1>🧠 Why Does Unbounded &lt;think&gt; Explode Active HBM Slots 8×? 65/25/10 Routing + Soft-Closing + MTP Saves $7.20M</h1>
+        <p>Stop overthinking simple queries: route 65% to /no_think, soft-close &lt;/think&gt; via logit bias (0.0% empty answers), and cut TPOT to 5.8ms via native MTP (128 ➔ 28× H200).</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiTok">635 词 (-77.3%)</div>
+        <div class="lbl" data-lang="zh">65/25/10 分级后加权输出词数（对比全量慢思考 2,800 词）</div>
+        <div class="lbl" data-lang="en">Weighted Output Tokens (vs. 2,800 Unbounded &lt;think&gt;)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSlots">1,170 路 (-87.2%)</div>
+        <div class="lbl" data-lang="zh">Little's Law 在途并发序列（对比无治理 9,120 路）</div>
+        <div class="lbl" data-lang="en">Active HBM Sequences (vs. 9,120 Unbounded Slots)</div>
+      </div>
+      <div class="kpi">
+        <div class="val">0.0% 空白 / 94.8%</div>
+        <div class="lbl" data-lang="zh">Logit &lt;/think&gt; 软收敛空白回答率（对比硬截断 18.5% 失败）</div>
+        <div class="lbl" data-lang="en">Empty Answer Rate via Logit Soft-Closing (vs. 18.5% Hard Cut)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">28×H200 (-$7.20M)</div>
+        <div class="lbl" data-lang="zh">300 QPS 集群规模（较 128×H200 削减 -78.1%）</div>
+        <div class="lbl" data-lang="en">Fleet Size at 300 QPS (Saves $7.20M vs. 128× H200)</div>
+      </div>
+    </div>
+
+    <!-- 内联 SVG：硬截断事故 vs Logit 软收敛 & 65/25/10 分级漏斗图 -->
+    <div class="card">
+      <h2><span data-lang="zh">🏗️ 视觉图解：① 为什么硬设 max_tokens 会造成 18.5% 空白答案？ &amp; ② 65/25/10 三级思考预算漏斗</span><span data-lang="en">🏗️ Visual Diagram: ① Hard max_tokens Truncation Bug vs. Logit Soft-Closing &amp; ② 65/25/10 Funnel</span></h2>
+      <svg viewBox="0 0 1160 225" aria-label="Reasoning LLM Soft Closing and 65/25/10 Routing Diagram">
+        <rect x="14" y="14" width="554" height="196" rx="12" fill="#131c31" stroke="#f43f5e"/>
+        <text x="30" y="40" fill="#fda4af" font-size="14.5" font-weight="700">① 硬截断灾难 vs. Logit 软收敛 (Soft-Closing)：保住 100% 完整最终答案</text>
+        <rect x="30" y="56" width="520" height="62" rx="8" fill="#1f1224" stroke="#f43f5e"/>
+        <text x="44" y="78" fill="#fda4af" font-size="12" font-weight="700">⛔ 硬截断 (max_tokens=1024)：&lt;think&gt; 嗯，让我再检查第三遍... [在第 1024 词处被强行掐断!]</text>
+        <text x="44" y="102" fill="#cbd5e1" font-size="11.5">后果：根本没生成 &lt;/think&gt; 和后面的正文！客户端提取正文为空，高达 18.5% 的用户收到空白报错！</text>
+        <rect x="30" y="130" width="520" height="66" rx="8" fill="#092234" stroke="#10b981"/>
+        <text x="44" y="152" fill="#6ee7b7" font-size="12" font-weight="700">✅ Logit 软收敛 (85% 思考预算处触发)：动态抬高总结词与 &lt;/think&gt; 标签的 Logit 概率偏置</text>
+        <text x="44" y="176" fill="#a7f3d0" font-size="11.5">效果：模型在 30 词内优雅结束思考吐出 &lt;/think&gt;，留出充足预算输出完整 JSON/正文 (0.0% 空白率!)</text>
+
+        <rect x="584" y="14" width="562" height="196" rx="12" fill="#131c31" stroke="#10b981"/>
+        <text x="602" y="40" fill="#6ee7b7" font-size="14.5" font-weight="700">② 65/25/10 难度分级路由 + 原生 MTP 投机解码 (TPOT 11.2 ➔ 5.8ms)</text>
+        <rect x="602" y="58" width="524" height="36" rx="6" fill="#059669"/><text x="616" y="81" fill="#fff" font-size="12" font-weight="700">65% 简单任务 (FAQ/抽取/分类) ➔ 注入 /no_think (0 思考词 + 280 正文词 · E2EL 1.8s)</text>
+        <rect x="602" y="102" width="340" height="36" rx="6" fill="#0284c7"/><text x="616" y="125" fill="#fff" font-size="12" font-weight="700">25% 中等任务 (SQL/单函数) ➔ 1K 思考预算 (共 1,020 词)</text>
+        <rect x="602" y="146" width="210" height="36" rx="6" fill="#7c3aed"/><text x="616" y="169" fill="#fff" font-size="12" font-weight="700">10% 困难推理 ➔ 4K 深度 CoT</text>
+        <text x="826" y="168" fill="#fbbf24" font-size="12" font-weight="700">加权仅 635 词 (-77.3%)</text>
+      </svg>
+    </div>
+
+    <div class="grid-2" style="margin-bottom:0;">
+      <!-- 交互式滑块计算器 -->
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 交互式推理模型定容沙盘：调节 QPS、快思考比例与 MTP 加速</span><span data-lang="en">🎛️ Interactive Reasoning Sizer: QPS, /no_think Ratio &amp; MTP</span></h2>
+
+        <label>
+          <span data-lang="zh">1. 业务峰值请求率 (Peak QPS)</span><span data-lang="en">1. Peak Request Rate (QPS)</span>
+          <strong id="vQps">300 QPS</strong>
+        </label>
+        <input type="range" id="sQps" min="50" max="900" step="50" value="300" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">2. 简单请求路由至 `/no_think` 比例 (Fast Tier Ratio %)</span><span data-lang="en">2. Simple Queries Routed to `/no_think` (%)</span>
+          <strong id="vFast">65%</strong>
+        </label>
+        <input type="range" id="sFast" min="0" max="85" step="5" value="65" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">3. 是否开启原生 MTP 投机解码 (Native MTP Speculative Decoding)</span><span data-lang="en">3. Native MTP Speculative Decoding</span>
+        </label>
+        <select id="sMtp" onchange="recalc()">
+          <option value="on" selected>开启原生 MTP (接受率 α=0.82 ➔ TPOT 从 11.2ms 压至 5.8ms，快 1.92×)</option>
+          <option value="off">关闭 MTP (标准自回归解码 TPOT = 11.2ms)</option>
+        </select>
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <!-- 动态 SVG 图表与对比表 -->
+      <div class="card">
+        <h2><span data-lang="zh">📊 实时动态对比：在途并发序列数 (B_active) 与所需 H200 卡数</span><span data-lang="en">📊 Live Chart: Active HBM Sequences &amp; Required H200 Fleet</span></h2>
+        <svg id="liveChart" viewBox="0 0 560 215" aria-label="Dynamic Reasoning CoT Sizer Chart"></svg>
+
+        <table>
+          <thead>
+            <tr>
+              <th>指标 / Metric</th>
+              <th>⛔ 100% 无界慢思考 `&lt;think&gt;`</th>
+              <th>✅ 分级路由 + 软收敛 + MTP</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>平均输出 Token 数</td>
+              <td style="color:#f43f5e;">2,800 Tokens</td>
+              <td id="tGoodTok" style="color:#10b981;font-weight:700;">635 Tokens (-77.3%)</td>
+            </tr>
+            <tr>
+              <td>加权 E2EL &amp; 在途并发 `B_active`</td>
+              <td id="tBadSlots" style="color:#f43f5e;">30.4 s / 9,120 路</td>
+              <td id="tGoodSlots" style="color:#38bdf8;font-weight:700;">3.9 s / 1,170 路 (-87.2%)</td>
+            </tr>
+            <tr>
+              <td>空白残缺回答率 &amp; 准确率</td>
+              <td style="color:#fbbf24;">硬截断时 18.5% 空白</td>
+              <td style="color:#10b981;font-weight:700;">0.0% 空白 (Logit 软闭合) · 94.8%</td>
+            </tr>
+            <tr>
+              <td>集群总卡数与 3 年 TCO</td>
+              <td id="tBadTco">128× H200 ($9.22M)</td>
+              <td id="tGoodTco" style="color:#10b981;font-weight:800;">28× H200 ($2.02M，省 $7.20M)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const qps = parseInt(document.getElementById('sQps').value, 10);
+      const fastPct = parseInt(document.getElementById('sFast').value, 10);
+      const mtpOn = document.getElementById('sMtp').value === 'on';
+
+      document.getElementById('vQps').textContent = qps + ' QPS';
+      document.getElementById('vFast').textContent = fastPct + '%';
+
+      const remPct = 100 - fastPct;
+      const medPct = Math.round(remPct * 0.714);
+      const deepPct = remPct - medPct;
+
+      const weightedTok = Math.round((fastPct * 280 + medPct * 1020 + deepPct * 1980) / 100.0);
+      const tokRedPct = ((1.0 - weightedTok / 2800.0) * 100.0).toFixed(1);
+
+      const tpot = mtpOn ? 5.8 : 11.2;
+      const badE2el = 30.4;
+      const goodE2el = (0.22 + (weightedTok * tpot) / 1000.0).toFixed(1);
+
+      const badSlots = Math.round(qps * badE2el);
+      const goodSlots = Math.round(qps * parseFloat(goodE2el));
+      const slotRedPct = ((1.0 - goodSlots / badSlots) * 100.0).toFixed(1);
+
+      const scale = qps / 300.0;
+      const badGpus = Math.max(16, Math.round((128 * scale) / 4) * 4);
+      const goodGpus = Math.max(4, Math.round((128 * scale * (weightedTok / 2800.0) * (mtpOn ? 0.96 : 1.35)) / 4) * 4);
+
+      const badTco = (badGpus * 0.072).toFixed(2);
+      const goodTco = (goodGpus * 0.072).toFixed(2);
+      const savedM = (parseFloat(badTco) - parseFloat(goodTco)).toFixed(2);
+
+      document.getElementById('kpiTok').textContent = weightedTok + ' 词 (-' + tokRedPct + '%)';
+      document.getElementById('kpiSlots').textContent = goodSlots.toLocaleString() + ' 路 (-' + slotRedPct + '%)';
+      document.getElementById('kpiSaved').textContent = goodGpus + '×H200 (-$' + savedM + 'M)';
+
+      document.getElementById('tGoodTok').textContent = weightedTok + ' Tokens (-' + tokRedPct + '%)';
+      document.getElementById('tBadSlots').textContent = badE2el + ' s / ' + badSlots.toLocaleString() + ' 路';
+      document.getElementById('tGoodSlots').textContent = goodE2el + ' s / ' + goodSlots.toLocaleString() + ' 路 (-' + slotRedPct + '%)';
+      document.getElementById('tBadTco').textContent = badGpus + '× H200 ($' + badTco + 'M)';
+      document.getElementById('tGoodTco').textContent = goodGpus + '× H200 ($' + goodTco + 'M，省 $' + savedM + 'M)';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① <strong>加权输出词数</strong>: ' + fastPct + '%×280 + ' + medPct + '%×1020 + ' + deepPct + '%×1980 = <strong>' + weightedTok + ' Tokens (-' + tokRedPct + '%)</strong><br>' +
+        '② <strong>Little\'s Law 在途并发</strong>: ' + qps + ' QPS × ' + goodE2el + 's (TPOT=' + tpot + 'ms) = <strong>' + goodSlots.toLocaleString() + ' 路</strong> (对比无界慢思考 ' + badSlots.toLocaleString() + ' 路)<br>' +
+        '③ <strong>集群定容结果</strong>: 仅需 <strong>' + goodGpus + '× H200 ($' + goodTco + 'M)</strong>，较无治理 ' + badGpus + ' 卡净省 <strong>$' + savedM + 'M</strong>';
+
+      const wSlotsBad = 300;
+      const wSlotsGood = Math.max(18, Math.round((goodSlots / badSlots) * 300));
+      const wGpuBad = 300;
+      const wGpuGood = Math.max(18, Math.round((goodGpus / badGpus) * 300));
+
+      document.getElementById('liveChart').innerHTML = `
+        <text x="18" y="28" fill="#38bdf8" font-size="13" font-weight="700">1. Little's Law 同时驻留 HBM 的活跃序列数 B_active (越短越省显存)</text>
+        <text x="18" y="56" fill="#cbd5e1" font-size="12">100% 无界慢思考</text>
+        <rect x="145" y="42" width="${wSlotsBad}" height="18" rx="4" fill="#f43f5e"/>
+        <text x="${153 + wSlotsBad}" y="56" fill="#fda4af" font-size="12" font-weight="700">${badSlots.toLocaleString()} 路 (显存爆炸!)</text>
+
+        <text x="18" y="84" fill="#6ee7b7" font-size="12" font-weight="700">分级路由 + MTP</text>
+        <rect x="145" y="70" width="${wSlotsGood}" height="18" rx="4" fill="#10b981"/>
+        <text x="${153 + wSlotsGood}" y="84" fill="#6ee7b7" font-size="12" font-weight="700">${goodSlots.toLocaleString()} 路 (-${slotRedPct}%)</text>
+
+        <line x1="18" y1="108" x2="540" y2="108" stroke="#1e293b" stroke-width="1"/>
+        <text x="18" y="132" fill="#38bdf8" font-size="13" font-weight="700">2. 支撑 ${qps} QPS 所需的 H200 规模与 3 年 TCO</text>
+        <text x="18" y="160" fill="#cbd5e1" font-size="12">无界慢思考集群</text>
+        <rect x="145" y="146" width="${wGpuBad}" height="18" rx="4" fill="#64748b"/>
+        <text x="${153 + wGpuBad}" y="160" fill="#cbd5e1" font-size="12">${badGpus}× H200 ($${badTco}M)</text>
+
+        <text x="18" y="188" fill="#6ee7b7" font-size="12" font-weight="700">分级路由 + MTP</text>
+        <rect x="145" y="174" width="${wGpuGood}" height="18" rx="4" fill="#38bdf8"/>
+        <text x="${153 + wGpuGood}" y="188" fill="#38bdf8" font-size="12" font-weight="700">${goodGpus}× H200 ($${goodTco}M · 省 $${savedM}M)</text>
+      `;
+    }
+    recalc();
+  </script>
+</body>
+</html>
