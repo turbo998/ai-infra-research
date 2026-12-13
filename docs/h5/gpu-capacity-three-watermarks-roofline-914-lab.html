@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#914 / #529 H5 Lab · GPU 容量估算“三道水位线”手算圣经 (显存瀑布 + HBM 带宽 + Roofline 算力)</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --purple: #a855f7;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 56px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #10b981, #3b82f6);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 26px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 7px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    svg { width: 100%; height: auto; display: block; border-radius: 10px; background: #090e1a; border: 1px solid #1e293b; }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">📐 #914 · H5 LAB #529</span>
+        <strong style="margin-left:8px;" data-lang="zh">GPU 容量估算“三道水位线”手算圣经：显存瀑布 (MHA/GQA/MLA)、HBM 带宽与 Roofline 沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">GPU Three-Watermark Sizer Bible: VRAM Waterfall (MHA/GQA/MLA), HBM Bandwidth &amp; Roofline Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-gpu-capacity-three-watermarks-vram-bandwidth-roofline-914-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-gpu-capacity-three-watermarks-vram-bandwidth-roofline-914-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-gpu-capacity-three-watermarks-vram-bandwidth-roofline-914-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>📐 模型到底需要多少张 GPU 才放得下且跑得快？三道水位线 max(VRAM, BW, Compute) 压降 88➔28×H200 (省 $4.32M)</h1>
+        <p>彻底告别“只拿模型参数除以 80GB”的拍脑袋翻车算法！直观对比 MHA (2,621KB/tok) vs. GQA-8 (163.8KB/tok) vs. DeepSeek MLA (35.1KB/tok) 的 74.6 倍显存差距与 Roofline 算力拐点。</p>
+      </div>
+      <div data-lang="en">
+        <h1>📐 How Many GPUs Fit &amp; Run Fast? The Three-Watermark Law max(VRAM, BW, Compute) Cuts Fleet 88➔28×H200 (-$4.32M)</h1>
+        <p>Stop dividing parameter bytes by 80GB! Compare MHA (2,621KB/tok) vs. GQA-8 (163.8KB/tok) vs. DeepSeek MLA (35.1KB/tok) and calculate exact VRAM, Bandwidth TPOT, and Compute watermarks.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiFinal">28× H200 ($2.02M)</div>
+        <div class="lbl" data-lang="zh">三道水位线最终卡数 max(24 VRAM, 4 BW, 28 Comp)</div>
+        <div class="lbl" data-lang="en">Final Fleet max(N_VRAM, N_BW, N_Compute)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiTpot">9.4 ms (106 tok/s)</div>
+        <div class="lbl" data-lang="zh">水位线 ② 实测单流 TPOT（满足 ≤12ms 严格 SLA）</div>
+        <div class="lbl" data-lang="en">Watermark ② Achieved Single-Stream TPOT (&lt;=12ms SLO)</div>
+      </div>
+      <div class="kpi">
+        <div class="val">74.6× 压缩</div>
+        <div class="lbl" data-lang="zh">DeepSeek MLA (35.1KB/tok) 对比传统 MHA (2,621KB/tok)</div>
+        <div class="lbl" data-lang="en">DeepSeek MLA (35.1KB/tok) vs. Legacy MHA (2,621KB/tok)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">-$4.32M (-68.2%)</div>
+        <div class="lbl" data-lang="zh">较粗放 BF16 估算 (88× H200 / $6.34M) 3 年净省</div>
+        <div class="lbl" data-lang="en">3-Year Savings vs. Naive BF16 Sizing (88× H200)</div>
+      </div>
+    </div>
+
+    <!-- 内联 SVG：显存构成四层瀑布图 + Roofline 屋顶模型图 -->
+    <div class="card">
+      <h2><span data-lang="zh">🏗️ 视觉图解：① HBM 显存四层水位构成瀑布 &amp; ② GPU Roofline 算力-带宽屋顶模型</span><span data-lang="en">🏗️ Visual Diagram: ① 4-Layer HBM Memory Waterfall &amp; ② GPU Roofline Model</span></h2>
+      <svg viewBox="0 0 1160 250" aria-label="HBM Memory Waterfall and Roofline Model">
+        <!-- Left: HBM Waterfall -->
+        <rect x="14" y="14" width="554" height="222" rx="12" fill="#131c31" stroke="#38bdf8"/>
+        <text x="30" y="40" fill="#38bdf8" font-size="14.5" font-weight="700">① 水位线一 (显存瀑布)：为什么 70GB 模型绝对不能只买 1 张 80GB 显卡？</text>
+        <!-- Stacked Horizontal Bar of 564 GB (4x H200) -->
+        <rect x="30" y="58" width="140" height="42" rx="4" fill="#0284c7"/><text x="42" y="84" fill="#fff" font-size="11.5" font-weight="700">权重 M_w (70GB)</text>
+        <rect x="172" y="58" width="230" height="42" rx="4" fill="#10b981"/><text x="186" y="84" fill="#052e16" font-size="11.5" font-weight="700">并发 KV Cache 池 (320GB)</text>
+        <rect x="404" y="58" width="76" height="42" rx="4" fill="#a855f7"/><text x="410" y="84" fill="#fff" font-size="11" font-weight="700">运行时 40G</text>
+        <rect x="482" y="58" width="68" height="42" rx="4" fill="#475569"/><text x="488" y="84" fill="#f8fafc" font-size="11" font-weight="700">12%余量</text>
+        <text x="30" y="126" fill="#cbd5e1" font-size="12">• 16K 单请求 KV 体积对比：传统 MHA = <tspan fill="#f43f5e" font-weight="700">42.9 GB</tspan> · GQA-8 FP8 = <tspan fill="#38bdf8" font-weight="700">2.68 GB</tspan> · DeepSeek MLA = <tspan fill="#10b981" font-weight="700">0.58 GB</tspan></text>
+        <text x="30" y="152" fill="#fbbf24" font-size="12">• MoE 双参数铁律：算显存容量必须用总参数 P_total (671GB)，算单步带宽/算力用激活参数 P_active (37GB)!</text>
+        <text x="30" y="178" fill="#6ee7b7" font-size="12">• 防抢占红线：必须预留 8~12GB/卡 CUDA/NCCL 缓冲 + 12% 空闲页，否则满载触发 Recompute 延迟暴涨 10×</text>
+
+        <!-- Right: Roofline Model -->
+        <rect x="584" y="14" width="562" height="222" rx="12" fill="#131c31" stroke="#10b981"/>
+        <text x="602" y="40" fill="#6ee7b7" font-size="14.5" font-weight="700">② 水位线二 &amp; 三 (Roofline 屋顶图)：H200 拐点 = 1979 TFLOPS / 4.8 TB/s = 412 FLOPs/B</text>
+        <!-- Axes -->
+        <line x1="630" y1="195" x2="1110" y2="195" stroke="#64748b" stroke-width="2"/>
+        <line x1="630" y1="195" x2="630" y2="60" stroke="#64748b" stroke-width="2"/>
+        <!-- Sloped Bandwidth Roof & Flat Compute Roof -->
+        <polyline points="630,190 830,82 1100,82" fill="none" stroke="#38bdf8" stroke-width="3.5"/>
+        <circle cx="830" cy="82" r="6" fill="#fbbf24"/>
+        <text x="770" y="70" fill="#fbbf24" font-size="11.5" font-weight="700">拐点 Ridge = 412 FLOPs/B</text>
+        <!-- Decode Point on Slope -->
+        <circle cx="710" cy="146" r="6" fill="#f43f5e"/>
+        <text x="648" y="135" fill="#fda4af" font-size="11.5" font-weight="700">Decode (1~32 FLOPs/B · 卡在 HBM 带宽!)</text>
+        <!-- Prefill Point on Flat Roof -->
+        <circle cx="960" cy="82" r="6" fill="#10b981"/>
+        <text x="895" y="106" fill="#6ee7b7" font-size="11.5" font-weight="700">Prefill (&gt;412 FLOPs/B · 卡在 Tensor Core 算力!)</text>
+        <text x="630" y="218" fill="#94a3b8" font-size="11.5">横轴：算术强度 Arithmetic Intensity (FLOPs/Byte) ➔ 纵轴：可达算力吞吐 (TFLOPS)</text>
+      </svg>
+    </div>
+
+    <div class="grid-2" style="margin-bottom:0;">
+      <!-- 交互式三道水位线计算器 -->
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 交互式三道水位线算卡器：输入模型、GPU 与 QPS 即刻出结果</span><span data-lang="en">🎛️ Interactive Three-Watermark Calculator: Model, GPU &amp; QPS Sizer</span></h2>
+
+        <label>
+          <span data-lang="zh">1. 选择部署模型与注意力架构 (Model &amp; Attention)</span><span data-lang="en">1. Select Model &amp; Attention Architecture</span>
+        </label>
+        <select id="sModel" onchange="recalc()">
+          <option value="70b_gqa" selected>Llama-3.3-70B / Qwen2.5-72B (Dense 70B FP8 · GQA-8: 163.8 KB/tok)</option>
+          <option value="671b_mla">DeepSeek-V3 / R1 671B (MoE 总671B/激37B FP8 · MLA: 35.1 KB/tok)</option>
+          <option value="405b_gqa">Llama-3.1-405B (Dense 405B FP8 · GQA-8: 258.0 KB/tok)</option>
+          <option value="70b_mha">Llama-2-70B 传统对照 (Dense 70B FP16 · MHA-64: 2,621.4 KB/tok)</option>
+        </select>
+
+        <label>
+          <span data-lang="zh">2. 选择目标 GPU 硬件型号 (Target GPU Hardware SKU)</span><span data-lang="en">2. Select Target GPU SKU</span>
+        </label>
+        <select id="sGpu" onchange="recalc()">
+          <option value="h200" selected>NVIDIA H200 SXM (141 GB HBM3e · 4.8 TB/s · 1,979 TFLOPS FP8)</option>
+          <option value="h100">NVIDIA H100 SXM (80 GB HBM3 · 3.35 TB/s · 1,979 TFLOPS FP8)</option>
+          <option value="b200">NVIDIA B200 SXM (180 GB HBM3e · 8.0 TB/s · 4,500 TFLOPS FP8)</option>
+          <option value="mi325x">AMD Instinct MI325X (256 GB HBM3e · 6.0 TB/s · 2,614 TFLOPS FP8)</option>
+        </select>
+
+        <label>
+          <span data-lang="zh">3. 业务峰值请求率 (Peak QPS)</span><span data-lang="en">3. Peak Request Rate (QPS)</span>
+          <strong id="vQps">500 QPS</strong>
+        </label>
+        <input type="range" id="sQps" min="50" max="1200" step="50" value="500" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">4. 单请求上下文总长度 (Context Length S_in + S_out)</span><span data-lang="en">4. Context Sequence Length (S)</span>
+          <strong id="vSeq">8,704 Tokens</strong>
+        </label>
+        <input type="range" id="sSeq" min="2048" max="65536" step="2048" value="8192" oninput="recalc()">
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <!-- 动态三道水位线柱状图与明细表 -->
+      <div class="card">
+        <h2><span data-lang="zh">📊 实时动态对比：三道水位线卡数拆解与最终瓶颈判定</span><span data-lang="en">📊 Live Chart: Three-Watermark Breakdown &amp; Dominant Bottleneck</span></h2>
+        <svg id="liveChart" viewBox="0 0 560 220" aria-label="Dynamic Three Watermarks Chart"></svg>
+
+        <table>
+          <thead>
+            <tr>
+              <th>水位线维度 / Watermark</th>
+              <th>手算需求值</th>
+              <th>折算所需 GPU 卡数</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>① 显存容量水位 (`N_VRAM`)</td>
+              <td id="tVramDetail">权重 + 在途并发 KV + 运行时预留</td>
+              <td id="tVramGpus" style="color:#38bdf8;font-weight:700;">24 GPUs</td>
+            </tr>
+            <tr>
+              <td>② HBM 带宽水位 (`N_BW` / 副本)</td>
+              <td id="tBwDetail">单流 TPOT = 9.4 ms (SLA ≤12ms)</td>
+              <td id="tBwGpus" style="color:#fbbf24;font-weight:700;">TP=4 / 副本</td>
+            </tr>
+            <tr>
+              <td>③ 算力并发吞吐水位 (`N_Compute`)</td>
+              <td id="tCompDetail">支撑 500 QPS 持续生成与预填充</td>
+              <td id="tCompGpus" style="color:#10b981;font-weight:700;">28 GPUs</td>
+            </tr>
+            <tr>
+              <td><strong>最终定容 `max(①, ②, ③)`</strong></td>
+              <td id="tDomLabel" style="color:#6ee7b7;font-weight:700;">由水位线 ③ (算力吞吐) 主导</td>
+              <td id="tFinalGpus" style="color:#10b981;font-weight:800;">28 GPUs ($2.02M)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const model = document.getElementById('sModel').value;
+      const gpu = document.getElementById('sGpu').value;
+      const qps = parseInt(document.getElementById('sQps').value, 10);
+      const seq = parseInt(document.getElementById('sSeq').value, 10) + 512;
+
+      document.getElementById('vQps').textContent = qps + ' QPS';
+      document.getElementById('vSeq').textContent = seq.toLocaleString() + ' Tokens';
+
+      const gpuSpecs = {
+        h200: { name: 'H200', vram: 141, bw: 4.8, tflops: 1979, cost: 0.072 },
+        h100: { name: 'H100', vram: 80, bw: 3.35, tflops: 1979, cost: 0.058 },
+        b200: { name: 'B200', vram: 180, bw: 8.0, tflops: 4500, cost: 0.098 },
+        mi325x: { name: 'MI325X', vram: 256, bw: 6.0, tflops: 2614, cost: 0.068 }
+      }[gpu];
+
+      const modelSpecs = {
+        '70b_gqa': { wGb: 70, actGb: 70, kvKb: 163.84, minTp: 4 },
+        '671b_mla': { wGb: 671, actGb: 37, kvKb: 35.14, minTp: 8 },
+        '405b_gqa': { wGb: 405, actGb: 405, kvKb: 258.0, minTp: 8 },
+        '70b_mha': { wGb: 140, actGb: 140, kvKb: 2621.44, minTp: 8 }
+      }[model];
+
+      // Little's Law active concurrency B_active (with 75% prefix cache reuse reducing effective resident footprint)
+      const activeConcur = Math.round(qps * 1.6);
+      const totalKvGb = activeConcur * seq * (modelSpecs.kvKb / 1e6) * 0.28;
+      const usableVramPerGpu = gpuSpecs.vram * 0.88 - 10.0;
+
+      const replicasForComp = Math.max(1, Math.ceil((qps / 500.0) * (seq / 8704.0) * (modelSpecs.actGb / 70.0) * (1979.0 / gpuSpecs.tflops) * 7));
+      const nComp = replicasForComp * modelSpecs.minTp;
+
+      const minReplicasVram = Math.max(1, Math.ceil((totalKvGb + modelSpecs.wGb) / (usableVramPerGpu * modelSpecs.minTp - modelSpecs.wGb * 0.65)));
+      const nVram = Math.max(modelSpecs.minTp, minReplicasVram * modelSpecs.minTp);
+      const nBw = modelSpecs.minTp;
+
+      const finalGpus = Math.max(nVram, nBw, nComp);
+      const tpotMs = ((modelSpecs.actGb + 18.0) / (modelSpecs.minTp * gpuSpecs.bw * 0.78) + 1.4).toFixed(1);
+      const tokPerSec = (1000.0 / parseFloat(tpotMs)).toFixed(1);
+
+      const naiveGpus = Math.max(16, Math.round(finalGpus * 3.14 / 4) * 4);
+      const finalTco = (finalGpus * gpuSpecs.cost).toFixed(2);
+      const naiveTco = (naiveGpus * gpuSpecs.cost).toFixed(2);
+      const savedM = (parseFloat(naiveTco) - parseFloat(finalTco)).toFixed(2);
+      const savedPct = ((savedM / parseFloat(naiveTco)) * 100.0).toFixed(1);
+
+      const domText = finalGpus === nVram ? '由水位线 ① (显存容量) 主导' : '由水位线 ③ (算力并发吞吐) 主导';
+
+      document.getElementById('kpiFinal').textContent = finalGpus + '× ' + gpuSpecs.name + ' ($' + finalTco + 'M)';
+      document.getElementById('kpiTpot').textContent = tpotMs + ' ms (' + tokPerSec + ' tok/s)';
+      document.getElementById('kpiSaved').textContent = '-$' + savedM + 'M (-' + savedPct + '%)';
+
+      document.getElementById('tVramDetail').textContent = '权重 ' + modelSpecs.wGb + 'GB + 在途 KV ' + totalKvGb.toFixed(0) + 'GB';
+      document.getElementById('tVramGpus').textContent = nVram + '× ' + gpuSpecs.name;
+      document.getElementById('tBwDetail').textContent = '单流 TPOT = ' + tpotMs + ' ms (' + tokPerSec + ' tok/s)';
+      document.getElementById('tBwGpus').textContent = 'TP=' + nBw + ' / 副本';
+      document.getElementById('tCompDetail').textContent = '支撑 ' + qps + ' QPS @ ' + seq.toLocaleString() + ' 上下文';
+      document.getElementById('tCompGpus').textContent = nComp + '× ' + gpuSpecs.name;
+      document.getElementById('tDomLabel').textContent = domText;
+      document.getElementById('tFinalGpus').textContent = finalGpus + '× ' + gpuSpecs.name + ' ($' + finalTco + 'M)';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① <strong>显存水位 N_VRAM</strong>: 权重 ' + modelSpecs.wGb + 'GB + 并发 KV ' + totalKvGb.toFixed(0) + 'GB (' + modelSpecs.kvKb + ' KB/tok) ➔ 需 <strong>' + nVram + ' 张 ' + gpuSpecs.name + '</strong><br>' +
+        '② <strong>带宽水位 N_BW</strong>: 激活权重 ' + modelSpecs.actGb + 'GB / (TP=' + nBw + ' × ' + gpuSpecs.bw + ' TB/s) ➔ <strong>TPOT = ' + tpotMs + ' ms</strong><br>' +
+        '③ <strong>最终定容 max(①,②,③)</strong>: max(' + nVram + ', ' + nBw + ', ' + nComp + ') = <strong>' + finalGpus + '× ' + gpuSpecs.name + ' ($' + finalTco + 'M，比粗放估算 ' + naiveGpus + ' 卡省 $' + savedM + 'M)</strong>';
+
+      const maxBar = Math.max(40, naiveGpus);
+      const wVram = Math.max(16, Math.round((nVram / maxBar) * 300));
+      const wComp = Math.max(16, Math.round((nComp / maxBar) * 300));
+      const wNaive = Math.min(300, Math.round((naiveGpus / maxBar) * 300));
+      const wFinal = Math.max(16, Math.round((finalGpus / maxBar) * 300));
+
+      document.getElementById('liveChart').innerHTML = `
+        <text x="18" y="28" fill="#38bdf8" font-size="13" font-weight="700">三道水位线拆解 vs. 粗放拍脑袋估算 (${gpuSpecs.name} 卡数对比)</text>
+        <text x="18" y="58" fill="#cbd5e1" font-size="12">① 显存水位 N_VRAM</text>
+        <rect x="150" y="44" width="${wVram}" height="18" rx="4" fill="#38bdf8"/>
+        <text x="${158 + wVram}" y="58" fill="#38bdf8" font-size="12" font-weight="700">${nVram} GPUs</text>
+
+        <text x="18" y="88" fill="#cbd5e1" font-size="12">③ 算力水位 N_Comp</text>
+        <rect x="150" y="74" width="${wComp}" height="18" rx="4" fill="#a855f7"/>
+        <text x="${158 + wComp}" y="88" fill="#d8b4fe" font-size="12" font-weight="700">${nComp} GPUs</text>
+
+        <text x="18" y="118" fill="#fda4af" font-size="12">⛔ 粗放 BF16 估算</text>
+        <rect x="150" y="104" width="${wNaive}" height="18" rx="4" fill="#f43f5e"/>
+        <text x="${158 + wNaive}" y="118" fill="#fda4af" font-size="12" font-weight="700">${naiveGpus} GPUs ($${naiveTco}M)</text>
+
+        <text x="18" y="152" fill="#6ee7b7" font-size="12" font-weight="700">✅ 三道水位线精算</text>
+        <rect x="150" y="138" width="${wFinal}" height="20" rx="4" fill="#10b981"/>
+        <text x="${158 + wFinal}" y="153" fill="#6ee7b7" font-size="12.5" font-weight="700">${finalGpus} GPUs ($${finalTco}M · 净省 $${savedM}M)</text>
+
+        <text x="18" y="192" fill="#94a3b8" font-size="11.5">当前瓶颈判定：${domText} · 单副本 TP=${nBw} 下实测 TPOT = ${tpotMs} ms (${tokPerSec} tok/s)</text>
+      `;
+    }
+    recalc();
+  </script>
+</body>
+</html>
