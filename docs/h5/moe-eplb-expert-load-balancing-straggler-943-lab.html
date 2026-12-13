@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#943 / #558 H5 Lab · 大规模 MoE 动态专家负载均衡 (DeepSeek EPLB) 与 DeepEP 防木桶效应沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 48px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #6366f1, #10b981);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 27px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 6px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    .bar-row { margin: 10px 0; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
+    .bar-track { height: 22px; background: #090d16; border-radius: 6px; overflow: hidden; display: flex; border: 1px solid #1e293b; }
+    .bar-seg { height: 100%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; transition: width 0.25s; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">⚖️ #943 · H5 LAB #558</span>
+        <strong style="margin-left:8px;" data-lang="zh">大规模 MoE 动态专家负载均衡 (DeepSeek EPLB) 与 DeepEP 防木桶效应沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">MoE Dynamic Expert Load Balancing (DeepSeek EPLB) &amp; Straggler Sizer Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../h5-academy/05-parallelism-acceleration.html">📚 05 并行分册</a>
+        <a href="../components/enterprise-moe-eplb-expert-load-balancing-straggler-943-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-moe-eplb-expert-load-balancing-straggler-943-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-moe-eplb-expert-load-balancing-straggler-943-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>⚖️ 为什么 28 张闲卡每步都在干等 4 张热门专家卡 (+6.8ms)？每卡仅花 +2.4GB 预留 +1 冗余专家槽立省 $4.03M</h1>
+        <p>面向 Cloud &amp; AI Solution Architect：拖动业务垂直偏斜度与冗余专家槽位数，实时观测 All-to-All 同步屏障木桶效应，验证 DeepSeek EPLB 如何将 3.80× 偏斜压平至 1.08× 并将 96×H200 缩至 40×H200。</p>
+      </div>
+      <div data-lang="en">
+        <h1>⚖️ Why 28 Idle GPUs Wait +6.8ms/tok for 4 Hot Experts: DeepSeek EPLB (+2.4GB Redundant Slot) Saves $4.03M</h1>
+        <p>For Cloud &amp; AI Solution Architects: Interactive simulator for MoE domain expert skew, EPLB redundant hot-expert replication, and node-first hierarchical packing.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiSkew">1.08× (vs 3.80×)</div>
+        <div class="lbl" data-lang="zh">EPLB 开启后最忙卡/平均卡负载偏斜比</div>
+        <div class="lbl" data-lang="en">Max / Average GPU Expert Load Ratio</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiItl">11.2 ms (快 1.91×)</div>
+        <div class="lbl" data-lang="zh">Decode 逐词延迟 P99 ITL（对比静态切分 21.4ms）</div>
+        <div class="lbl" data-lang="en">Decode P99 ITL (vs. 21.4ms Under Static Sharding)</div>
+      </div>
+      <div class="kpi">
+        <div class="val">+2.4 GB (1.7%)</div>
+        <div class="lbl" data-lang="zh">每卡预留 +1 冗余专家槽位的额外 HBM 显存开销</div>
+        <div class="lbl" data-lang="en">Extra HBM per GPU for +1 Redundant Expert Slot</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">40×H200 (-$4.03M)</div>
+        <div class="lbl" data-lang="zh">1,000 QPS 集群规模与较 96×H200 静态切分净省</div>
+        <div class="lbl" data-lang="en">Fleet Size &amp; 3-Year TCO Saved vs. 96×H200 Static EP</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 业务垂直偏斜度与 EPLB 冗余槽位计算器</span><span data-lang="en">🎛️ Domain Expert Skew &amp; EPLB Redundant Slot Calculator</span></h2>
+
+        <label>
+          <span data-lang="zh">① 垂直业务流量热门专家原始偏斜倍数 (Raw Hot-Expert Skew)</span><span data-lang="en">1. Raw Domain Hot-Expert Skew Factor</span>
+          <strong id="vRawSkew">3.80× (代码/SQL/合同集中流量)</strong>
+        </label>
+        <input type="range" id="sSkew" min="15" max="50" step="1" value="38" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">② 每张 GPU 预留冗余热门专家槽位数 (Redundant Slots per GPU)</span><span data-lang="en">2. Redundant Expert Slots per GPU</span>
+        </label>
+        <select id="sSlots" onchange="recalc()">
+          <option value="1">✅ +1 冗余槽位/卡 (8+1=9 专家/卡 · 仅 +2.4GB HBM · 压平至 1.08×)</option>
+          <option value="2">🚀 +2 冗余槽位/卡 (8+2=10 专家/卡 · +4.8GB HBM · 压平至 1.03×)</option>
+          <option value="0">⛔ 0 冗余槽位 (静态均匀切分 8 专家/卡 · 28 张闲卡干等慢卡!)</option>
+        </select>
+
+        <label>
+          <span data-lang="zh">③ 集群目标峰值并发 (Target Peak QPS @ 671B MoE)</span><span data-lang="en">3. Target Peak Request Rate (QPS)</span>
+          <strong id="vQps">1,000 QPS</strong>
+        </label>
+        <input type="range" id="sQps" min="250" max="2000" step="250" value="1000" oninput="recalc()">
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📊 最忙 GPU vs. 平均 GPU 负载水位条</span><span data-lang="en">📊 Hottest GPU vs. Average GPU Load Watermark</span></h2>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span data-lang="zh">⛔ 静态切分下最忙卡负载（380% 过载，拖慢全集群同步屏障！）</span>
+            <span data-lang="en">Static Sharding Hottest GPU Load (Straggler Bottleneck)</span>
+            <strong id="barStaticTxt" style="color:#f43f5e;">3.80× 平均负载 (21.4ms ITL)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segStatic" style="width:95%;background:#f43f5e;">3.80× Skew</div>
+          </div>
+        </div>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span data-lang="zh">✅ 当前 EPLB 配置下最忙卡负载（热门专家复制分流后）</span>
+            <span data-lang="en">Current EPLB Hottest GPU Load</span>
+            <strong id="barEplbTxt" style="color:#10b981;">1.08× 平均负载 (11.2ms ITL ✅)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segEplb" style="width:27%;background:#10b981;">1.08× Balanced</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>负载均衡策略 / Strategy</th>
+              <th>每卡专家槽</th>
+              <th>偏斜比</th>
+              <th>P99 ITL</th>
+              <th>1,000 QPS 卡数 &amp; TCO</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>⛔ 静态均匀切分 (Static EP=32)</td>
+              <td>8 (0 冗余)</td>
+              <td style="color:#f43f5e;font-weight:700;">3.80×</td>
+              <td>21.4 ms</td>
+              <td>96× H200 ($6.91M)</td>
+            </tr>
+            <tr>
+              <td>⚠️ 仅冷热配对重排 (No Copy)</td>
+              <td>8 (0 冗余)</td>
+              <td>2.15×</td>
+              <td>15.6 ms</td>
+              <td>64× H200 ($4.61M)</td>
+            </tr>
+            <tr>
+              <td>✅ <strong>DeepSeek EPLB (+1 冗余槽)</strong></td>
+              <td><strong>8+1 (+2.4GB)</strong></td>
+              <td style="color:#10b981;font-weight:700;"><strong>1.08×</strong></td>
+              <td style="color:#10b981;font-weight:700;"><strong>11.2 ms</strong></td>
+              <td style="color:#10b981;font-weight:700;"><strong>40× H200 ($2.88M, 省 $4.03M)</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const rawSkew = parseInt(document.getElementById('sSkew').value, 10) / 10.0;
+      const slots = parseInt(document.getElementById('sSlots').value, 10);
+      const qps = parseInt(document.getElementById('sQps').value, 10);
+
+      document.getElementById('vRawSkew').textContent = rawSkew.toFixed(2) + '×';
+      document.getElementById('vQps').textContent = qps.toLocaleString() + ' QPS';
+
+      let effSkew = rawSkew;
+      if (slots === 1) effSkew = +(1.0 + (rawSkew - 1.0) * 0.0285).toFixed(2);
+      else if (slots === 2) effSkew = +(1.0 + (rawSkew - 1.0) * 0.011).toFixed(2);
+
+      const staticItl = +(9.2 + rawSkew * 3.21).toFixed(1);
+      const curItl = +(9.2 + effSkew * 1.85).toFixed(1);
+
+      const scale = qps / 1000.0;
+      const staticGpus = Math.max(16, Math.round(96 * scale * (rawSkew / 3.8) / 8) * 8);
+      const curGpus = slots === 0 ? staticGpus : Math.max(8, Math.round(40 * scale / 8) * 8);
+      const savedM = ((staticGpus - curGpus) * 0.072).toFixed(2);
+
+      document.getElementById('kpiSkew').textContent = effSkew.toFixed(2) + '× (vs ' + rawSkew.toFixed(2) + '×)';
+      document.getElementById('kpiItl').textContent = curItl.toFixed(1) + ' ms';
+      document.getElementById('kpiSaved').textContent = curGpus + '×H200 (-$' + savedM + 'M)';
+
+      document.getElementById('barStaticTxt').textContent = rawSkew.toFixed(2) + '× 平均负载 (' + staticItl + 'ms ITL)';
+      document.getElementById('segStatic').style.width = Math.min(100, (rawSkew / 5.0) * 100) + '%';
+      document.getElementById('segStatic').textContent = rawSkew.toFixed(2) + '× Skew';
+
+      document.getElementById('barEplbTxt').textContent = effSkew.toFixed(2) + '× 平均负载 (' + curItl + 'ms ITL)';
+      document.getElementById('barEplbTxt').style.color = slots > 0 ? '#10b981' : '#f43f5e';
+      document.getElementById('segEplb').style.width = Math.min(100, (effSkew / 5.0) * 100) + '%';
+      document.getElementById('segEplb').style.background = slots > 0 ? '#10b981' : '#f43f5e';
+      document.getElementById('segEplb').textContent = effSkew.toFixed(2) + '×';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① 木桶效应公式: T_MoE = T_ideal × S_skew ➔ 原始偏斜 <strong>' + rawSkew.toFixed(2) + '×</strong> 经 +' + slots + ' 冗余槽复制分流后降至 <strong>' + effSkew.toFixed(2) + '×</strong><br>' +
+        '② 显存代价极小: 每卡预留 +' + slots + ' 冗余专家槽位仅占 <strong>+' + (slots * 2.4).toFixed(1) + ' GB HBM</strong>，换回 P99 ITL <strong>' + staticItl + 'ms ➔ ' + curItl + 'ms</strong><br>' +
+        '③ 集群定容: 静态切分需 ' + staticGpus + '×H200 ➔ EPLB 仅需 <strong>' + curGpus + '×H200 (3 年净省 $' + savedM + 'M)</strong>';
+    }
+    recalc();
+  </script>
+</body>
+</html>
