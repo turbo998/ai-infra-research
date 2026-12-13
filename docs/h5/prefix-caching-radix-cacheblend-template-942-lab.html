@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#942 / #557 H5 Lab · 前缀缓存 (RadixAttention) 静态置顶工程、链式哈希排雷与 CacheBlend 非前缀复用沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 48px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #10b981, #0ea5e9);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 27px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 6px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    .bar-row { margin: 10px 0; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
+    .bar-track { height: 22px; background: #090d16; border-radius: 6px; overflow: hidden; display: flex; border: 1px solid #1e293b; }
+    .bar-seg { height: 100%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; transition: width 0.25s; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">🧩 #942 · H5 LAB #557</span>
+        <strong style="margin-left:8px;" data-lang="zh">前缀缓存 (RadixAttention) 静态置顶工程、链式哈希排雷与 CacheBlend 非前缀复用沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">Prefix Caching (RadixAttention), Static-First Prompt Engineering &amp; CacheBlend Sizer Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-prefix-caching-radix-cacheblend-template-942-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-prefix-caching-radix-cacheblend-template-942-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-prefix-caching-radix-cacheblend-template-942-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>🧩 为什么第 1 行写个动态时间戳会让后方 24,000 词缓存全灭？静态置顶 + CacheBlend 将复用率提至 89.4% (省 $5.18M)</h1>
+        <p>面向 Cloud &amp; AI Solution Architect：交互模拟链式块哈希 Hash(B_k) = Hash(Hash(B_{k-1}) || Tok_k) 击穿过程，对比首行时间戳反模式 (14.5%)、标准静态置顶 (68.0%) 与 CacheBlend 15% 跨块选择性重算 (89.4%)。</p>
+      </div>
+      <div data-lang="en">
+        <h1>🧩 Why a Line-1 Timestamp Invalidates 24,000 Downstream Tokens: Static-First Prompt + CacheBlend Lifts Reuse to 89.4% (-$5.18M)</h1>
+        <p>For Cloud &amp; AI Solution Architects: Interactive simulator for chained KV block hashing, static-first template ordering, and CacheBlend 15% selective cross-attention recompute.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiReuse">89.4% (+74.9 pts)</div>
+        <div class="lbl" data-lang="zh">有效 KV Cache 复用率（对比首行时间戳反模式 14.5%）</div>
+        <div class="lbl" data-lang="en">Effective KV Cache Reuse Ratio (vs. 14.5% Baseline)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiRecomp">2,605 tok (-87.6%)</div>
+        <div class="lbl" data-lang="zh">单请求实际需重算 Prefill 词数（对比反模式 21,012 词）</div>
+        <div class="lbl" data-lang="en">Net Recomputed Tokens per Request (vs. 21,012 Baseline)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiTtft">210 ms (快 10.24×)</div>
+        <div class="lbl" data-lang="zh">24K 上下文首字延迟 P99 TTFT（对比 2,150ms）</div>
+        <div class="lbl" data-lang="en">24K-Context P99 TTFT (vs. 2,150ms Baseline)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">24×H200 (-$5.18M)</div>
+        <div class="lbl" data-lang="zh">500 QPS 集群规模与较 96×H200 3 年净省</div>
+        <div class="lbl" data-lang="en">Fleet Size &amp; 3-Year TCO Saved vs. 96×H200</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ Prompt 模板结构与 CacheBlend 命中率模拟器</span><span data-lang="en">🎛️ Prompt Template &amp; CacheBlend Reuse Simulator</span></h2>
+
+        <label>
+          <span data-lang="zh">① Prompt 模板工程与缓存策略 (Prompt &amp; KV Reuse Strategy)</span><span data-lang="en">1. Prompt Engineering &amp; KV Reuse Strategy</span>
+        </label>
+        <select id="sMode" onchange="recalc()">
+          <option value="blend">✅ 黄金方案：四段式静态置顶 + Envoy GIE + CacheBlend (89.4% 复用)</option>
+          <option value="static">⚠️ 基础优化：将时间戳移至末尾 + 标准 Radix 前缀缓存 (68.0% 复用)</option>
+          <option value="broken">⛔ 灾难反模式：第 1 行写动态时间戳/UUID 击穿全链哈希 (14.5% 复用)</option>
+        </select>
+
+        <label>
+          <span data-lang="zh">② 单次请求总输入长度 (Total Prompt Length I)</span><span data-lang="en">2. Total Prompt Input Length (Tokens I)</span>
+          <strong id="vIn">24,000 tok</strong>
+        </label>
+        <input type="range" id="sIn" min="8000" max="48000" step="4000" value="24000" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">③ 业务峰值并发请求率 (Peak Arrival QPS)</span><span data-lang="en">3. Peak Arrival Rate (QPS)</span>
+          <strong id="vQps">500 QPS</strong>
+        </label>
+        <input type="range" id="sQps" min="100" max="1000" step="50" value="500" oninput="recalc()">
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📊 24,000 词输入中“直接命中复用 vs. 被迫重算”占比</span><span data-lang="en">📊 Cached vs. Recomputed Token Breakdown</span></h2>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span data-lang="zh">绿=零算力复用 KV 块 · 红=需消耗 Tensor Core 重算的词数</span>
+            <span data-lang="en">Green = Reused KV Cache · Red = Recomputed Tokens</span>
+            <strong id="barSplitTxt">89.4% 复用 / 10.6% 重算</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segCached" style="width:89.4%;background:#10b981;">21,395 Cached</div>
+            <div class="bar-seg" id="segRecomp" style="width:10.6%;background:#f43f5e;">2,605</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>四段式 Prompt 黄金顺序</th>
+              <th>典型词数</th>
+              <th>缓存策略与命中率</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>① 全局静态 System Prompt + Few-Shot</strong></td>
+              <td>4,000 tok</td>
+              <td style="color:#10b981;font-weight:700;">100% 永驻 Radix 树根</td>
+            </tr>
+            <tr>
+              <td><strong>② 静态 MCP 工具集 + RAG 知识块</strong></td>
+              <td>12,000 tok</td>
+              <td style="color:#38bdf8;font-weight:700;">CacheBlend 仅重算 15% (省85%)</td>
+            </tr>
+            <tr>
+              <td><strong>③ Append-Only 多轮对话历史</strong></td>
+              <td>7,200 tok</td>
+              <td style="color:#10b981;font-weight:700;">Envoy GIE 粘性路由命中 92%</td>
+            </tr>
+            <tr>
+              <td><strong>④ 动态时间戳 + 本轮用户提问 (放最末尾!)</strong></td>
+              <td>800 tok</td>
+              <td>仅对此新增尾部做完整 Prefill</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const mode = document.getElementById('sMode').value;
+      const inp = parseInt(document.getElementById('sIn').value, 10);
+      const qps = parseInt(document.getElementById('sQps').value, 10);
+
+      document.getElementById('vIn').textContent = inp.toLocaleString() + ' tok';
+      document.getElementById('vQps').textContent = qps + ' QPS';
+
+      let reusePct = 89.4;
+      let ttft = 210;
+      let baseGpusAt500 = 24;
+
+      if (mode === 'static') {
+        reusePct = 68.0;
+        ttft = 640;
+        baseGpusAt500 = 40;
+      } else if (mode === 'broken') {
+        reusePct = 14.5;
+        ttft = 2150;
+        baseGpusAt500 = 96;
+      }
+
+      const recompTok = Math.round(inp * (1.0 - reusePct / 100.0));
+      const cachedTok = inp - recompTok;
+      const scale = (qps / 500.0) * (inp / 24000.0);
+      const gpus = Math.max(8, Math.round(baseGpusAt500 * scale / 4) * 4);
+      const brokenGpus = Math.max(16, Math.round(96 * scale / 4) * 4);
+      const savedM = ((brokenGpus - gpus) * 0.072).toFixed(2);
+
+      document.getElementById('kpiReuse').textContent = reusePct.toFixed(1) + '%';
+      document.getElementById('kpiRecomp').textContent = recompTok.toLocaleString() + ' tok';
+      document.getElementById('kpiTtft').textContent = Math.round(ttft * (inp / 24000.0)) + ' ms';
+      document.getElementById('kpiSaved').textContent = gpus + '×H200 (-$' + savedM + 'M)';
+
+      document.getElementById('barSplitTxt').textContent = reusePct.toFixed(1) + '% 复用 (' + cachedTok.toLocaleString() + ' 词) / ' + (100 - reusePct).toFixed(1) + '% 重算 (' + recompTok.toLocaleString() + ' 词)';
+      document.getElementById('segCached').style.width = reusePct + '%';
+      document.getElementById('segCached').textContent = cachedTok.toLocaleString() + ' Cached';
+      document.getElementById('segRecomp').style.width = (100 - reusePct) + '%';
+      document.getElementById('segRecomp').textContent = recompTok.toLocaleString();
+
+      document.getElementById('formulaBox').innerHTML =
+        '① 链式哈希铁律: Hash(Block_k) = Hash(Hash(Block_{k-1}) || Tokens_k) ➔ <strong>动态时间戳必须移至第 ④ 段末尾!</strong><br>' +
+        '② 单请求 Prefill 减负: 总长 ' + inp.toLocaleString() + ' 词中复用 <strong>' + cachedTok.toLocaleString() + ' 词 (' + reusePct.toFixed(1) + '%)</strong>，仅重算 <strong>' + recompTok.toLocaleString() + ' 词</strong><br>' +
+        '③ 集群定容: 破损模板需 ' + brokenGpus + '×H200 ➔ 当前需 <strong>' + gpus + '×H200 (3 年净省 $' + savedM + 'M)</strong>';
+    }
+    recalc();
+  </script>
+</body>
+</html>
