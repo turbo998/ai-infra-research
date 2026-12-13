@@ -3,7 +3,7 @@
 > 🌐 **Language / 语言**: **[简体中文 (`enterprise-genai-observability-otel-langfuse-finops-954-faq.md`)](enterprise-genai-observability-otel-langfuse-finops-954-faq.md)** | **English**
 > 📱 **Interactive H5 Study Lab (`#569`)**: **[Open WCU Weighted Token Chargeback Calculator, Langfuse v3 vs. Phoenix vs. LangSmith Matrix & ClickHouse Zstd Sizer H5 Lab](../h5/genai-observability-otel-langfuse-finops-954-lab.html)**
 > 🧮 **Standalone Sizer**: **[enterprise-genai-observability-otel-langfuse-finops-954-sizer.html](../reports/enterprise-genai-observability-otel-langfuse-finops-954-sizer.html)** · **🃏 7-Card Visual Report**: **[enterprise-genai-observability-otel-langfuse-finops-954-cards.html](../reports/enterprise-genai-observability-otel-langfuse-finops-954-cards.html)**
-> 🔗 **Related Deep Dives**: [AI Gateway Selection (`#937`)](enterprise-ai-gateway-selection-apim-envoy-litellm-kong-higress-937-faq.en.md) · [3-Watermark GPU & PTU Sizer (`#934`)](enterprise-gpu-capacity-sizer-3-watermarks-tpm-tps-ptu-littles-law-934-faq.en.md)
+> 🔗 **Related Deep Dives**: [AI Gateway Selection (`#937`)](enterprise-ai-gateway-five-stack-gie-kv-router-937-faq.en.md) · [3-Watermark GPU & PTU Sizer (`#934`)](enterprise-gpu-ptu-tpm-tps-littles-law-three-watermarks-934-faq.en.md)
 
 ![Enterprise GenAI Observability & FinOps Chargeback Summary](../../assets/svg/enterprise-genai-observability-otel-langfuse-finops-954-faq-summary.svg)
 

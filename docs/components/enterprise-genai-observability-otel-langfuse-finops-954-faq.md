@@ -3,7 +3,7 @@
 > 🌐 **Language / 语言**: **简体中文 (Chinese)** | **[English (`enterprise-genai-observability-otel-langfuse-finops-954-faq.en.md`)](enterprise-genai-observability-otel-langfuse-finops-954-faq.en.md)**
 > 📱 **交互式 H5 精读页 (`#569`)**: **[打开 WCU 加权 Token FinOps 内部核算计算器、Langfuse v3 vs Phoenix vs LangSmith 横评与 ClickHouse 存储压缩沙盘](../h5/genai-observability-otel-langfuse-finops-954-lab.html)**
 > 🧮 **独立容量计算器 (Standalone Sizer)**: **[enterprise-genai-observability-otel-langfuse-finops-954-sizer.html](../reports/enterprise-genai-observability-otel-langfuse-finops-954-sizer.html)** · **🃏 7-Card 4:5 评测卡**: **[enterprise-genai-observability-otel-langfuse-finops-954-cards.html](../reports/enterprise-genai-observability-otel-langfuse-finops-954-cards.html)**
-> 🔗 **关联专题 (Related Deep Dives)**: [AI 网关选型 (`#937`)](enterprise-ai-gateway-selection-apim-envoy-litellm-kong-higress-937-faq.md) · [三水位线与 PTU (`#934`)](enterprise-gpu-capacity-sizer-3-watermarks-tpm-tps-ptu-littles-law-934-faq.md)
+> 🔗 **关联专题 (Related Deep Dives)**: [AI 网关选型 (`#937`)](enterprise-ai-gateway-five-stack-gie-kv-router-937-faq.md) · [三水位线与 PTU (`#934`)](enterprise-gpu-ptu-tpm-tps-littles-law-three-watermarks-934-faq.md)
 
 ![Enterprise GenAI Observability & FinOps Chargeback Summary](../../assets/svg/enterprise-genai-observability-otel-langfuse-finops-954-faq-summary.svg)
 
