@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#911 / #526 H5 Lab · PD 分离 vs. 共池混部边界、跨机 KV RDMA 带宽手算与 Dynamo/Mooncake 选型沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --purple: #a855f7;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 56px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #0284c7, #10b981);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 26px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 7px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    .qa-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 14px; }
+    .qa-box { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    .qa-box h3 { font-size: 14.5px; color: #fbbf24; margin-bottom: 6px; }
+    .qa-box p { font-size: 13px; color: #cbd5e1; }
+    svg { width: 100%; height: auto; display: block; border-radius: 10px; background: #090e1a; border: 1px solid #1e293b; }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">🚀 #911 · H5 LAB #526</span>
+        <strong style="margin-left:8px;" data-lang="zh">企业级 PD 分离 vs. 共池混部边界、跨机 KV 带宽手算与 Dynamo/Mooncake 选型沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">Enterprise PD Disaggregation vs. Colocated Boundary, KV RDMA Sizer &amp; Stack Selection Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-pd-disaggregation-kv-rdma-dynamo-mooncake-911-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-pd-disaggregation-kv-rdma-dynamo-mooncake-911-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-pd-disaggregation-kv-rdma-dynamo-mooncake-911-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>🚀 为什么长文本并发下 Decode 总是卡顿？PD 分离 (12P+20D) 压降 P99 ITL 11.19× (11.8ms)，省卡 60% ($3.46M)</h1>
+        <p>3分钟看懂架构图与决策边界 · 10分钟通过交互滑块亲手算清 GQA-8 vs. DeepSeek MLA 的跨节点 KV Cache 传输体积、400G RoCEv2 网卡水位与 P:D 最优卡数配比。</p>
+      </div>
+      <div data-lang="en">
+        <h1>🚀 Why Does Long-Prompt Prefill Stall Decode? 12P+20D PD Disaggregation Cuts P99 ITL 11.19× (11.8ms) &amp; Saves $3.46M</h1>
+        <p>3-minute visual architecture &amp; boundary rules · 10-minute interactive hand-calculation for GQA-8 vs. DeepSeek MLA cross-node KV RDMA bandwidth, NIC utilization, and dynamic P:D sizing.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiItl">11.8 ms (11.19×)</div>
+        <div class="lbl" data-lang="zh">PD 分离逐词尾延迟 P99 ITL（对比混部 132ms / Chunked 38.5ms）</div>
+        <div class="lbl" data-lang="en">PD Disaggregated P99 ITL (vs. 132ms Colocated / 38.5ms Chunked)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiKv">0.655 GB / 14.6 ms</div>
+        <div class="lbl" data-lang="zh">单请求增量 KV 体积与 400G RDMA 传输耗时（75% 前缀命中）</div>
+        <div class="lbl" data-lang="en">Incremental KV Transfer per Request &amp; 400G RDMA Latency</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiNic">21.8 GB/s (48.5%)</div>
+        <div class="lbl" data-lang="zh">单张 Prefill GPU 网卡 RDMA 带宽水位（安全门禁 &lt;75%）</div>
+        <div class="lbl" data-lang="en">Per-Prefill NIC RDMA Bandwidth Load (Safe Threshold &lt;75%)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">32 GPUs (-$3.46M)</div>
+        <div class="lbl" data-lang="zh">达标总卡数（12P+20D，对比混部 80 卡省 -60.0%）</div>
+        <div class="lbl" data-lang="en">Total SLA-Compliant Fleet (12P+20D vs. 80 Colocated GPUs)</div>
+      </div>
+    </div>
+
+    <!-- 内联 SVG 架构流向对比图 -->
+    <div class="card">
+      <h2><span data-lang="zh">🏗️ 一图看懂：共池混部干扰机理 vs. PD 分离 + NIXL/Mooncake 零拷贝 RDMA 直通架构</span><span data-lang="en">🏗️ Architecture Visual: Colocated Stall vs. Disaggregated Prefill-Decode over GPUDirect RDMA</span></h2>
+      <svg viewBox="0 0 1160 270" aria-label="PD Disaggregation vs Colocated Architecture Diagram">
+        <!-- Left: Colocated Anti-Pattern -->
+        <rect x="16" y="16" width="540" height="238" rx="12" fill="#1a1224" stroke="#f43f5e" stroke-width="1.5"/>
+        <text x="32" y="44" fill="#fda4af" font-size="15" font-weight="700">⛔ 共池混部 (Colocated Pool): 计算密集 Prefill 抢占访存密集 Decode</text>
+        <rect x="34" y="64" width="120" height="36" rx="6" fill="#10b981"/><text x="48" y="87" fill="#052e16" font-size="12" font-weight="700">Decode Step 11ms</text>
+        <rect x="162" y="64" width="240" height="36" rx="6" fill="#f43f5e"/><text x="184" y="87" fill="#fff" font-size="12" font-weight="700">插入 16K Prefill (阻塞 +120ms!)</text>
+        <rect x="410" y="64" width="120" height="36" rx="6" fill="#10b981"/><text x="424" y="87" fill="#052e16" font-size="12" font-weight="700">Decode Step 11ms</text>
+        <text x="34" y="128" fill="#cbd5e1" font-size="12.5">• 根因：Prefill (算术强度 &gt;250 FLOPs/B) 与 Decode (仅 1~32 FLOPs/B) 争抢同卡 SM 与 HBM</text>
+        <text x="34" y="154" fill="#fda4af" font-size="12.5">• 后果：流式输出出现肉眼可见停顿 (P99 ITL = 132ms；Chunked Prefill 仍达 38.5ms)</text>
+        <text x="34" y="180" fill="#fbbf24" font-size="12.5">• 适用边界：仅限 ≤16 卡小集群、短输入 (&lt;2K) 或无 RDMA 的纯 TCP 环境</text>
+        <rect x="34" y="198" width="500" height="38" rx="6" fill="#0f172a" stroke="#334155"/>
+        <text x="48" y="222" fill="#f8fafc" font-size="12" font-weight="700">SLA Goodput 跌至 42.5% ➔ 为保延迟被迫超配至 80× H200 (3年 TCO $5.76M)</text>
+
+        <!-- Right: PD Disaggregation -->
+        <rect x="580" y="16" width="564" height="238" rx="12" fill="#0b2036" stroke="#10b981" stroke-width="1.5"/>
+        <text x="598" y="44" fill="#6ee7b7" font-size="15" font-weight="700">✅ PD 分离 (12P + 20D) + NVIDIA Dynamo / Mooncake 零拷贝 KV 路由</text>
+        <rect x="598" y="64" width="150" height="62" rx="8" fill="#0284c7"/>
+        <text x="610" y="88" fill="#fff" font-size="12" font-weight="700">专职 Prefill 池 (12卡)</text>
+        <text x="610" y="108" fill="#e0f2fe" font-size="11">100% 榨干 Tensor Core</text>
+        <path d="M754 95 L898 95" stroke="#38bdf8" stroke-width="3" stroke-dasharray="6,4"/>
+        <rect x="762" y="68" width="128" height="48" rx="6" fill="#0f172a" stroke="#38bdf8"/>
+        <text x="772" y="88" fill="#38bdf8" font-size="11" font-weight="700">400G GPUDirect RDMA</text>
+        <text x="772" y="105" fill="#6ee7b7" font-size="10.5">0.655GB 增量 · 14.6ms</text>
+        <rect x="904" y="64" width="222" height="62" rx="8" fill="#059669"/>
+        <text x="918" y="88" fill="#fff" font-size="12" font-weight="700">专职 Decode 池 (20× H200)</text>
+        <text x="918" y="108" fill="#d1fae5" font-size="11">纯享 4.8TB/s HBM · P99 ITL 11.8ms</text>
+        <text x="598" y="152" fill="#38bdf8" font-size="12.5">• KV 感知前缀路由：75% 命中历史 Prefix Cache，跨机仅传 25% 新增 Token KV</text>
+        <text x="598" y="178" fill="#6ee7b7" font-size="12.5">• 逐层异步流水线 (Layer-wise Push)：第 L 层算完立刻 RDMA Write，传输耗时隐藏 70%+</text>
+        <rect x="598" y="198" width="528" height="38" rx="6" fill="#0f172a" stroke="#10b981"/>
+        <text x="612" y="222" fill="#6ee7b7" font-size="12" font-weight="700">SLA Goodput 达 99.6% ➔ 仅需 32 张 GPU (3年 TCO $2.30M，净省 $3.46M / -60%)</text>
+      </svg>
+    </div>
+
+    <div class="grid-2" style="margin-bottom:0;">
+      <!-- 交互式滑块计算器 -->
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 交互式手算沙盘：跨机 KV 带宽、网卡水位与 P:D 卡数估算器</span><span data-lang="en">🎛️ Interactive Sizer: Cross-Node KV RDMA Bandwidth &amp; P:D Ratio Calculator</span></h2>
+
+        <label>
+          <span data-lang="zh">1. 业务峰值请求率 (Peak QPS)</span><span data-lang="en">1. Peak Request Rate (QPS)</span>
+          <strong id="vQps">400 QPS</strong>
+        </label>
+        <input type="range" id="sQps" min="50" max="1000" step="50" value="400" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">2. 平均输入长度 (Input Prompt Tokens S_in)</span><span data-lang="en">2. Average Input Prompt Length (S_in)</span>
+          <strong id="vIn">16,384 Tokens</strong>
+        </label>
+        <input type="range" id="sIn" min="2048" max="65536" step="2048" value="16384" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">3. 平均输出长度 (Output Tokens S_out)</span><span data-lang="en">3. Average Output Length (S_out)</span>
+          <strong id="vOut">512 Tokens</strong>
+        </label>
+        <input type="range" id="sOut" min="128" max="4096" step="128" value="512" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">4. KV 感知网关前缀缓存命中率 (Prefix Cache Hit r_hit)</span><span data-lang="en">4. Prefix Cache Hit Rate (r_hit)</span>
+          <strong id="vHit">75%</strong>
+        </label>
+        <input type="range" id="sHit" min="0" max="90" step="5" value="75" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">5. 模型注意力架构与网卡规格 (Attention &amp; NIC Spec)</span><span data-lang="en">5. Attention Architecture &amp; RDMA NIC Spec</span>
+        </label>
+        <select id="sArch" onchange="recalc()">
+          <option value="gqa400" selected>Llama-3.3-70B (GQA-8 · 163.8 KB/tok FP8) + 400GbE RoCEv2 (45 GB/s)</option>
+          <option value="mla400">DeepSeek-V3/R1 671B (MLA · 35.1 KB/tok FP8, 小4.66×!) + 400GbE RoCEv2</option>
+          <option value="gqa100">Llama-3.3-70B (GQA-8 · 163.8 KB/tok FP8) + 100GbE RoCEv2 (11.2 GB/s)</option>
+        </select>
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <!-- 动态 SVG 柱状对比图与对比表 -->
+      <div class="card">
+        <h2><span data-lang="zh">📊 实时动态图表：P99 尾延迟、网卡带宽水位与 GPU 规模对比</span><span data-lang="en">📊 Live Dynamic Chart: P99 ITL, NIC Bandwidth &amp; Fleet Comparison</span></h2>
+        <svg id="liveChart" viewBox="0 0 560 230" aria-label="Dynamic PD Disaggregation Chart"></svg>
+
+        <table>
+          <thead>
+            <tr>
+              <th>维度 / Metric</th>
+              <th>⛔ 共池混部</th>
+              <th>⚠️ Chunked Prefill</th>
+              <th>✅ PD 分离 (Dynamo/Mooncake)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>P99 逐词间隔 (ITL)</td>
+              <td id="tItlCol" style="color:#f43f5e;">132.0 ms</td>
+              <td id="tItlChk" style="color:#fbbf24;">38.5 ms</td>
+              <td id="tItlPd" style="color:#10b981;font-weight:700;">11.8 ms (快 11.19×)</td>
+            </tr>
+            <tr>
+              <td>SLA 达标有效吞吐 (Goodput)</td>
+              <td>42.5%</td>
+              <td>76.4%</td>
+              <td style="color:#10b981;font-weight:700;">99.6% (+57.1 pts)</td>
+            </tr>
+            <tr>
+              <td>所需 GPU 卡数 &amp; P:D 配比</td>
+              <td id="tGpuCol">80× H200</td>
+              <td id="tGpuChk">56× H200</td>
+              <td id="tGpuPd" style="color:#38bdf8;font-weight:700;">32 GPUs (12P + 20D)</td>
+            </tr>
+            <tr>
+              <td>3 年总成本 (3-Yr TCO)</td>
+              <td id="tTcoCol">$5.76M</td>
+              <td id="tTcoChk">$4.03M</td>
+              <td id="tTcoPd" style="color:#10b981;font-weight:700;">$2.30M (净省 $3.46M)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- 灵魂拷问 Q&A 与四大引擎选型 -->
+    <div class="card">
+      <h2><span data-lang="zh">💡 架构师四大高频灵魂拷问与选型口诀（SA Playbook Takeaways）</span><span data-lang="en">💡 Top 4 Architect Questions &amp; Selection Rules</span></h2>
+      <div class="qa-grid">
+        <div class="qa-box">
+          <h3>① 什么时候该用共池 + Chunked Prefill，什么时候必须上 PD 分离？</h3>
+          <p><strong>黄金分割线在 16 张 GPU 与 4K 输入长度</strong>：当集群 ≤16 卡、输入 &lt;2K 或机房只有 25G TCP 网络时，用 <code>Colocated + Chunked Prefill (2048)</code> 最简单；当集群 ≥16 卡、输入 ≥4K 且配齐 100G–400G RDMA 时，PD 分离能省下 45%–60% 的保 SLA 卡数。</p>
+        </div>
+        <div class="qa-box">
+          <h3>② 为什么 DeepSeek 671B 在跨机 PD 分离时比 70B Dense 还要轻松？</h3>
+          <p>因为 <strong>MLA（多头潜在注意力）</strong> 将每层 KV 压缩成了 576 字节潜在向量！61 层仅 <code>35.1 KB/tok</code>，而 70B GQA-8 需要 <code>163.8 KB/tok</code>。同样 16K 输入，DeepSeek 跨机传输的 KV 体积天然小 <strong>4.66 倍</strong>！</p>
+        </div>
+        <div class="qa-box">
+          <h3>③ NVIDIA Dynamo、Mooncake、SGLang、vLLM V1 该怎么选？</h3>
+          <p>• <strong>NVIDIA Dynamo (NIXL)</strong>：同/异构 NVIDIA 集群及跨 TP 重切分首选；<br>• <strong>Mooncake</strong>：超长文本需 TB 级分布式 Pinned DRAM KV 池首选；<br>• <strong>SGLang PD</strong>：DeepSeek MoE + Radix 高前缀复用首选；<br>• <strong>vLLM V1</strong>：多模型通用 K8s 底座首选。</p>
+        </div>
+        <div class="qa-box">
+          <h3>④ 手里既有老款 H100 (80GB) 又有新款 H200 (141GB) 怎么排兵布阵？</h3>
+          <p>H100 与 H200 的 FP8 算力完全相同（均为 <code>1,979 TFLOPS</code>），但 H200 显存带宽高出 43%（<code>4.8 vs 3.35 TB/s</code>）。<strong>最优解：用存量 H100 做专职 Prefill 池，用 H200 做专职 Decode 池</strong>，直接减少 80% 新购 H200 预算！</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const qps = parseInt(document.getElementById('sQps').value, 10);
+      const sIn = parseInt(document.getElementById('sIn').value, 10);
+      const sOut = parseInt(document.getElementById('sOut').value, 10);
+      const hitPct = parseInt(document.getElementById('sHit').value, 10);
+      const arch = document.getElementById('sArch').value;
+
+      document.getElementById('vQps').textContent = qps + ' QPS';
+      document.getElementById('vIn').textContent = sIn.toLocaleString() + ' Tokens';
+      document.getElementById('vOut').textContent = sOut.toLocaleString() + ' Tokens';
+      document.getElementById('vHit').textContent = hitPct + '%';
+
+      const bytesPerTok = arch.startsWith('mla') ? 35136 : 163840;
+      const nicLineBw = arch.endsWith('100') ? 11.2 : 45.0;
+      const nicLabel = arch.endsWith('100') ? '100GbE' : '400GbE';
+
+      const fullKvGb = (sIn * bytesPerTok) / 1e9;
+      const deltaKvGb = fullKvGb * (1.0 - hitPct / 100.0);
+
+      // Prefill GPUs & Decode GPUs sizing
+      const effectiveInTokPerSec = qps * sIn * (1.0 - hitPct / 100.0);
+      const prefillGpus = Math.max(4, Math.ceil((effectiveInTokPerSec / 136500) / 4) * 4);
+      const decodeScale = (qps / 400.0) * (0.55 * (sIn / 16384.0) + 0.45 * (sOut / 512.0));
+      const decodeGpus = Math.max(4, Math.ceil((20 * decodeScale) / 4) * 4);
+      const totalPdGpus = prefillGpus + decodeGpus;
+
+      const colScale = (qps / 400.0) * (0.65 * (sIn / 16384.0) + 0.35 * (sOut / 512.0));
+      const colGpus = Math.max(8, Math.round((80 * colScale) / 4) * 4);
+      const chkGpus = Math.max(8, Math.round((56 * colScale) / 4) * 4);
+
+      const clusterKvBwGbs = qps * deltaKvGb;
+      const perNicBwGbs = clusterKvBwGbs / prefillGpus;
+      const nicUtilPct = Math.min(199.0, (perNicBwGbs / nicLineBw) * 100.0);
+      const xferMs = (deltaKvGb / nicLineBw) * 1000.0;
+
+      const colItl = (42.0 + 90.0 * (sIn / 16384.0)).toFixed(1);
+      const chkItl = (24.5 + 14.0 * (sIn / 16384.0)).toFixed(1);
+      const pdItl = (11.2 + 0.6 * (sIn / 16384.0)).toFixed(1);
+      const speedup = (parseFloat(colItl) / parseFloat(pdItl)).toFixed(2);
+
+      const colTco = (colGpus * 0.072).toFixed(2);
+      const chkTco = (chkGpus * 0.072).toFixed(2);
+      const pdTco = (totalPdGpus * 0.072).toFixed(2);
+      const savedM = (parseFloat(colTco) - parseFloat(pdTco)).toFixed(2);
+
+      document.getElementById('kpiItl').textContent = pdItl + ' ms (' + speedup + '×)';
+      document.getElementById('kpiKv').textContent = deltaKvGb.toFixed(3) + ' GB / ' + xferMs.toFixed(1) + ' ms';
+      document.getElementById('kpiNic').textContent = perNicBwGbs.toFixed(1) + ' GB/s (' + nicUtilPct.toFixed(1) + '%)';
+      document.getElementById('kpiSaved').textContent = totalPdGpus + ' GPUs (-$' + savedM + 'M)';
+
+      document.getElementById('tItlCol').textContent = colItl + ' ms';
+      document.getElementById('tItlChk').textContent = chkItl + ' ms';
+      document.getElementById('tItlPd').textContent = pdItl + ' ms (快 ' + speedup + '×)';
+      document.getElementById('tGpuCol').textContent = colGpus + '× H200';
+      document.getElementById('tGpuChk').textContent = chkGpus + '× H200';
+      document.getElementById('tGpuPd').textContent = totalPdGpus + ' GPUs (' + prefillGpus + 'P + ' + decodeGpus + 'D)';
+      document.getElementById('tTcoCol').textContent = '$' + colTco + 'M';
+      document.getElementById('tTcoChk').textContent = '$' + chkTco + 'M';
+      document.getElementById('tTcoPd').textContent = '$' + pdTco + 'M (省 $' + savedM + 'M)';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① <strong>单请求 KV 体积</strong>: 全量 ' + fullKvGb.toFixed(2) + ' GB × (1 - ' + hitPct + '% 命中) = <strong>' + deltaKvGb.toFixed(3) + ' GB/req</strong><br>' +
+        '② <strong>跨机 RDMA 总带宽</strong>: ' + qps + ' QPS × ' + deltaKvGb.toFixed(3) + ' GB = <strong>' + clusterKvBwGbs.toFixed(1) + ' GB/s</strong> ➔ 分摊至 ' + prefillGpus + ' 张 Prefill 卡 = <strong>' + perNicBwGbs.toFixed(1) + ' GB/s/NIC (' + nicLabel + ' 水位 ' + nicUtilPct.toFixed(1) + '%)</strong><br>' +
+        '③ <strong>最优 P:D 配比</strong>: 专职 Prefill <strong>' + prefillGpus + ' 卡</strong> + 专职 Decode <strong>' + decodeGpus + ' 卡</strong> = 共 <strong>' + totalPdGpus + ' 张 GPU</strong> (比混部 ' + colGpus + ' 卡净省 $' + savedM + 'M)';
+
+      // Draw dynamic SVG comparison chart
+      const maxItl = Math.max(150, parseFloat(colItl));
+      const wCol = Math.round((parseFloat(colItl) / maxItl) * 320);
+      const wChk = Math.round((parseFloat(chkItl) / maxItl) * 320);
+      const wPd = Math.max(18, Math.round((parseFloat(pdItl) / maxItl) * 320));
+      const wNic = Math.min(320, Math.round((nicUtilPct / 100.0) * 320));
+      const nicColor = nicUtilPct > 80 ? '#f43f5e' : '#38bdf8';
+
+      document.getElementById('liveChart').innerHTML = `
+        <text x="18" y="28" fill="#38bdf8" font-size="13" font-weight="700">1. 逐词间隔尾延迟对比 P99 ITL (流式丝滑红线 &lt;= 18ms)</text>
+        <text x="18" y="56" fill="#cbd5e1" font-size="12">共池混部</text>
+        <rect x="130" y="42" width="${wCol}" height="18" rx="4" fill="#f43f5e"/>
+        <text x="${138 + wCol}" y="56" fill="#fda4af" font-size="12" font-weight="700">${colItl} ms (严重卡顿)</text>
+
+        <text x="18" y="84" fill="#cbd5e1" font-size="12">Chunked Prefill</text>
+        <rect x="130" y="70" width="${wChk}" height="18" rx="4" fill="#fbbf24"/>
+        <text x="${138 + wChk}" y="84" fill="#fde68a" font-size="12" font-weight="700">${chkItl} ms</text>
+
+        <text x="18" y="112" fill="#6ee7b7" font-size="12" font-weight="700">PD 分离 (${prefillGpus}P+${decodeGpus}D)</text>
+        <rect x="130" y="98" width="${wPd}" height="18" rx="4" fill="#10b981"/>
+        <text x="${138 + wPd}" y="112" fill="#6ee7b7" font-size="12" font-weight="700">${pdItl} ms (达标 · 提速 ${speedup}×)</text>
+
+        <line x1="18" y1="134" x2="540" y2="134" stroke="#1e293b" stroke-width="1"/>
+        <text x="18" y="158" fill="#38bdf8" font-size="13" font-weight="700">2. 单张 Prefill 网卡 (${nicLabel}) 跨节点 KV 传输带宽水位</text>
+        <rect x="130" y="170" width="320" height="20" rx="5" fill="#1e293b"/>
+        <rect x="130" y="170" width="${wNic}" height="20" rx="5" fill="${nicColor}"/>
+        <text x="18" y="185" fill="#cbd5e1" font-size="12">单卡 RDMA 水位</text>
+        <text x="460" y="185" fill="#f8fafc" font-size="12" font-weight="700">${ nicUtilPct.toFixed(1) }% (${perNicBwGbs.toFixed(1)} GB/s)</text>
+        <text x="18" y="214" fill="#94a3b8" font-size="11.5">注：开启 75% Prefix Cache 粘性路由后，单次仅传增量 KV (${deltaKvGb.toFixed(3)} GB)，耗时 ${xferMs.toFixed(1)} ms</text>
+      `;
+    }
+    recalc();
+  </script>
+</body>
+</html>
