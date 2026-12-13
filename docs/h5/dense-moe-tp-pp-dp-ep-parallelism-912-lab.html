@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#912 / #527 H5 Lab · 四大并行 (TP/PP/DP/EP) 与四大推理加速在 Dense/MoE 上的黄金切分沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 56px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #6366f1, #10b981);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 26px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 7px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    svg { width: 100%; height: auto; display: block; border-radius: 10px; background: #090e1a; border: 1px solid #1e293b; }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">⚡ #912 · H5 LAB #527</span>
+        <strong style="margin-left:8px;" data-lang="zh">四大并行 (TP/PP/DP/EP) 与四大推理加速在 Dense/MoE 上的黄金切分沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">LLM Parallelism (TP/PP/DP/EP) &amp; Acceleration Golden Matrix Interactive Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>⚡ 为什么跨机 TP=16 让解码慢 3.94 倍、MoE 纯 TP 吞吐暴跌？机内 NVLink TP + Attention DP×EP 提速 4.48× 省 $4.61M</h1>
+        <p>一站式搞懂 TP（锁死机内 NVLink）、PP（仅跨机超大 Dense）、DP（零通信扩并发）、EP（MoE 专属 DeepEP 异步 All-to-All）及投机解码 Batch=48 / W4A16 Batch=24 两大性能拐点。</p>
+      </div>
+      <div data-lang="en">
+        <h1>⚡ Why Does Cross-Node TP=16 Slow Decode 3.94×? Intra-Node NVLink TP + Attention DP×EP Lifts MoE 4.48× &amp; Saves $4.61M</h1>
+        <p>Master TP (NVLink only), PP (cross-node Dense), DP (zero-comm QPS scaling), EP (DeepEP ping-pong All-to-All for MoE), and the two critical batch crossover points (B=24 W4A16 vs. FP8, B=48 MTP cutoff).</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiTpot">11.8 ms (快 3.94×)</div>
+        <div class="lbl" data-lang="zh">黄金切分单步延迟 TPOT（对比跨机 TP=16 的 46.5ms）</div>
+        <div class="lbl" data-lang="en">Golden Parallelism TPOT (vs. 46.5ms Cross-Node TP=16)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiTps">1,880 tok/s/GPU</div>
+        <div class="lbl" data-lang="zh">671B MoE 单卡吞吐（Attention DP×EP 较纯 TP 提升 4.48×）</div>
+        <div class="lbl" data-lang="en">671B MoE Per-GPU Throughput (4.48× over Pure TP)</div>
+      </div>
+      <div class="kpi">
+        <div class="val">B=24 / B=48</div>
+        <div class="lbl" data-lang="zh">两大黄金拐点：B&gt;24 选原生 FP8 · B&gt;48 自动关断投机解码</div>
+        <div class="lbl" data-lang="en">Two Crossover Thresholds: B&gt;24 FP8 Wins · B&gt;48 Auto-Bypass MTP</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">32× H200 (-$4.61M)</div>
+        <div class="lbl" data-lang="zh">600 QPS 集群规模（较盲目跨机 TP 96 卡削减 -66.7%）</div>
+        <div class="lbl" data-lang="en">Fleet Size at 600 QPS (-66.7% vs. 96× H200 Baseline)</div>
+      </div>
+    </div>
+
+    <!-- 内联 SVG 四大并行通信拓扑与两大拐点图 -->
+    <div class="card">
+      <h2><span data-lang="zh">🏗️ 视觉图解：TP / PP / Attention DP / Expert EP 通信代价与 671B MoE DeepEP 双微批重叠</span><span data-lang="en">🏗️ Visual Topology: TP / PP / DP / EP Communication Cost &amp; DeepEP Dual-Microbatch Overlap</span></h2>
+      <svg viewBox="0 0 1160 250" aria-label="TP PP DP EP Topology Diagram">
+        <rect x="14" y="14" width="270" height="222" rx="10" fill="#161f33" stroke="#38bdf8"/>
+        <text x="28" y="40" fill="#38bdf8" font-size="14" font-weight="700">① TP (张量并行 · 降延迟)</text>
+        <text x="28" y="66" fill="#cbd5e1" font-size="12">• 按列/行切分每层矩阵，共享 HBM 带宽</text>
+        <text x="28" y="90" fill="#fda4af" font-size="12">• 代价：每 Token 2×L 次 All-Reduce!</text>
+        <text x="28" y="114" fill="#6ee7b7" font-size="12" font-weight="700">• 铁律：锁死机内 NVLink (TP≤8)</text>
+        <rect x="28" y="132" width="242" height="86" rx="6" fill="#090e1a" stroke="#334155"/>
+        <text x="40" y="156" fill="#38bdf8" font-size="11.5">NVLink TP=8: 160次同步仅 0.72 ms</text>
+        <text x="40" y="180" fill="#f43f5e" font-size="11.5">跨机 RoCE TP=16: 同步暴涨至 33.6 ms!</text>
+        <text x="40" y="204" fill="#fbbf24" font-size="11.5">适用：70B (TP=4) / 405B (单机 TP=8)</text>
+
+        <rect x="298" y="14" width="270" height="222" rx="10" fill="#161f33" stroke="#fbbf24"/>
+        <text x="312" y="40" fill="#fbbf24" font-size="14" font-weight="700">② PP (流水线并行 · 扩跨机显存)</text>
+        <text x="312" y="66" fill="#cbd5e1" font-size="12">• 按层分段（前40层机A，后40层机B）</text>
+        <text x="312" y="90" fill="#6ee7b7" font-size="12">• 优势：每 Stage 仅传 1 次微小激活值</text>
+        <text x="312" y="114" fill="#fda4af" font-size="12">• 局限：不降单流延迟，存在流水线气泡</text>
+        <rect x="312" y="132" width="242" height="86" rx="6" fill="#090e1a" stroke="#334155"/>
+        <text x="324" y="156" fill="#f8fafc" font-size="11.5">何时才用 PP？</text>
+        <text x="324" y="180" fill="#cbd5e1" font-size="11.5">仅当单台 8×80GB H100 装不下 405B</text>
+        <text x="324" y="204" fill="#fbbf24" font-size="11.5">采用：机内 TP=8 × 跨机 PP=2</text>
+
+        <rect x="582" y="14" width="564" height="222" rx="10" fill="#0b2236" stroke="#10b981" stroke-width="1.5"/>
+        <text x="600" y="40" fill="#6ee7b7" font-size="14" font-weight="700">③ Attention DP × ④ Expert EP (MoE 671B 终极杀器 · 提速 4.48×)</text>
+        <text x="600" y="66" fill="#38bdf8" font-size="12">• Attention 层走 DP：MLA 极其轻量 (35KB/tok)，每卡独立算不同请求，0 跨卡通信</text>
+        <text x="600" y="90" fill="#10b981" font-size="12">• MoE 专家层走 EP：256 个专家整块分布于 16/32 卡，保持 2048 维大矩阵高 MFU</text>
+        <rect x="600" y="108" width="526" height="110" rx="8" fill="#090e1a" stroke="#10b981"/>
+        <text x="616" y="130" fill="#fbbf24" font-size="12" font-weight="700">DeepEP 双微批乒乓流水线 (Dual-Microbatch Ping-Pong Overlap)：</text>
+        <rect x="616" y="142" width="230" height="24" rx="4" fill="#0284c7"/><text x="628" y="158" fill="#fff" font-size="11" font-weight="700">GPU SM: 计算微批 A (MLA + Expert FFN)</text>
+        <rect x="856" y="142" width="250" height="24" rx="4" fill="#059669"/><text x="868" y="158" fill="#fff" font-size="11" font-weight="700">GPU SM: 计算微批 B (MLA + Expert FFN)</text>
+        <rect x="616" y="174" width="230" height="24" rx="4" fill="#7c3aed"/><text x="628" y="190" fill="#fff" font-size="11">RDMA NIC: 异步收发微批 B All-to-All</text>
+        <rect x="856" y="174" width="250" height="24" rx="4" fill="#7c3aed"/><text x="868" y="190" fill="#fff" font-size="11">RDMA NIC: 异步收发微批 A All-to-All</text>
+      </svg>
+    </div>
+
+    <div class="grid-2" style="margin-bottom:0;">
+      <!-- 交互式并行切分与加速计算器 -->
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 交互式手算器：选择目标模型、并发 Batch 与精度推荐最佳切分</span><span data-lang="en">🎛️ Interactive Sizer: Model, Concurrency Batch &amp; Precision Selector</span></h2>
+
+        <label>
+          <span data-lang="zh">1. 目标大模型家族 (Target Model Architecture)</span><span data-lang="en">1. Target Model Family</span>
+        </label>
+        <select id="sModel" onchange="recalc()">
+          <option value="moe671" selected>DeepSeek-V3 / R1 671B MoE (总参 671B · 激活 37B · 61层 MLA)</option>
+          <option value="dense70">Llama-3.3-70B / Qwen2.5-72B Dense (70B · 80层 GQA-8)</option>
+          <option value="dense405">Llama-3.1-405B Dense (405B · 126层 GQA-8)</option>
+        </select>
+
+        <label>
+          <span data-lang="zh">2. 单实例并发解码批次大小 (Active Decode Batch Size B)</span><span data-lang="en">2. Active Decode Batch Size (B)</span>
+          <strong id="vBatch">32 并发</strong>
+        </label>
+        <input type="range" id="sBatch" min="4" max="128" step="4" value="32" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">3. 集群总业务请求率 (Cluster Peak QPS)</span><span data-lang="en">3. Cluster Peak Request Rate (QPS)</span>
+          <strong id="vQps">600 QPS</strong>
+        </label>
+        <input type="range" id="sQps" min="100" max="1500" step="100" value="600" oninput="recalc()">
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <!-- 动态 SVG 图表与黄金切分决策表 -->
+      <div class="card">
+        <h2><span data-lang="zh">📊 实时动态对比：单步 TPOT、单卡吞吐与投机/量化拐点状态</span><span data-lang="en">📊 Live Chart: TPOT, Per-GPU TPS &amp; Crossover Status</span></h2>
+        <svg id="liveChart" viewBox="0 0 560 220" aria-label="Dynamic Parallelism Chart"></svg>
+
+        <table>
+          <thead>
+            <tr>
+              <th>推荐维度 / Dimension</th>
+              <th>⛔ 错误反模式切分</th>
+              <th>✅ 架构师黄金切分方案</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>并行拓扑策略</td>
+              <td id="tBadTopo" style="color:#f43f5e;">跨机纯 TP=16 (RoCEv2)</td>
+              <td id="tGoodTopo" style="color:#10b981;font-weight:700;">Attention DP=16 × Expert EP=16 (DeepEP)</td>
+            </tr>
+            <tr>
+              <td>量化与投机解码策略</td>
+              <td id="tBadAcc">常开 W4A16 + 盲开投机</td>
+              <td id="tGoodAcc" style="color:#38bdf8;font-weight:700;">Block-FP8 + 原生 MTP (B≤48 开启)</td>
+            </tr>
+            <tr>
+              <td>单步 TPOT / 单卡 TPS</td>
+              <td id="tBadPerf" style="color:#f43f5e;">46.5 ms / 420 tok/s</td>
+              <td id="tGoodPerf" style="color:#10b981;font-weight:700;">11.8 ms / 1,880 tok/s (4.48×)</td>
+            </tr>
+            <tr>
+              <td>集群总卡数与 3 年 TCO</td>
+              <td id="tBadTco">96× H200 ($6.91M)</td>
+              <td id="tGoodTco" style="color:#10b981;font-weight:700;">32× H200 ($2.30M，净省 $4.61M)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const model = document.getElementById('sModel').value;
+      const batch = parseInt(document.getElementById('sBatch').value, 10);
+      const qps = parseInt(document.getElementById('sQps').value, 10);
+
+      document.getElementById('vBatch').textContent = batch + ' 并发';
+      document.getElementById('vQps').textContent = qps + ' QPS';
+
+      const scale = qps / 600.0;
+      const quantAdvice = batch <= 24
+        ? 'W4A16 AWQ 或 Block-FP8 皆可 (B≤24 反量化开销小)'
+        : '强制 W8A8 Block-FP8 / NVFP4 (B>24 时 W4A16 反量化慢 24%!)';
+      const specAdvice = batch <= 48
+        ? '开启原生 MTP / EAGLE-3 (空闲算力充足，TPOT 提速 2.1×)'
+        : '自动熔断旁路 MTP/EAGLE-3 (B>48 算力已满，避免吞吐倒挂)';
+
+      let badTopo = '跨机纯 TP=16 (122~160次跨机同步)';
+      let goodTopo = 'Attention DP=16 × Expert EP=16 (DeepEP + EPLB)';
+      let badTpot = (42.0 + batch * 0.14).toFixed(1);
+      let goodTpot = batch <= 48 ? (9.8 + batch * 0.06).toFixed(1) : (12.4 + batch * 0.08).toFixed(1);
+      let badTps = Math.round(420 * (batch / 32.0));
+      let goodTps = Math.round(1880 * Math.min(1.5, batch / 32.0));
+
+      if (model === 'dense70') {
+        badTopo = '跨机 TP=16 或盲目全机 TP=8';
+        goodTopo = '机内 NVLink TP=4 × 多副本 DP=N (0 跨卡通信)';
+        badTpot = (36.0 + batch * 0.12).toFixed(1);
+        goodTpot = batch <= 48 ? (8.2 + batch * 0.05).toFixed(1) : (10.8 + batch * 0.07).toFixed(1);
+        badTps = Math.round(540 * (batch / 32.0));
+        goodTps = Math.round(2240 * Math.min(1.5, batch / 32.0));
+      } else if (model === 'dense405') {
+        badTopo = '跨 2 机跑纯 TP=16 (252次跨机 All-Reduce!)';
+        goodTopo = '单机 8×H200 TP=8, PP=1 (或 80G H100 TP=8×PP=2)';
+        badTpot = (64.0 + batch * 0.18).toFixed(1);
+        goodTpot = batch <= 48 ? (14.5 + batch * 0.08).toFixed(1) : (18.2 + batch * 0.10).toFixed(1);
+        badTps = Math.round(210 * (batch / 32.0));
+        goodTps = Math.round(920 * Math.min(1.5, batch / 32.0));
+      }
+
+      const speedup = (parseFloat(badTpot) / parseFloat(goodTpot)).toFixed(2);
+      const tpsGain = (goodTps / Math.max(1, badTps)).toFixed(2);
+
+      const badGpus = Math.max(16, Math.round((96 * scale) / 8) * 8);
+      const goodGpus = Math.max(8, Math.round((32 * scale) / 8) * 8);
+      const badTco = (badGpus * 0.072).toFixed(2);
+      const goodTco = (goodGpus * 0.072).toFixed(2);
+      const savedM = (parseFloat(badTco) - parseFloat(goodTco)).toFixed(2);
+
+      document.getElementById('kpiTpot').textContent = goodTpot + ' ms (快 ' + speedup + '×)';
+      document.getElementById('kpiTps').textContent = goodTps.toLocaleString() + ' tok/s/GPU';
+      document.getElementById('kpiSaved').textContent = goodGpus + '× H200 (-$' + savedM + 'M)';
+
+      document.getElementById('tBadTopo').textContent = badTopo;
+      document.getElementById('tGoodTopo').textContent = goodTopo;
+      document.getElementById('tGoodAcc').textContent = (batch <= 48 ? 'Block-FP8 + 开启 MTP/EAGLE-3' : 'Block-FP8 + 自动旁路 MTP (保吞吐)');
+      document.getElementById('tBadPerf').textContent = badTpot + ' ms / ' + badTps + ' tok/s';
+      document.getElementById('tGoodPerf').textContent = goodTpot + ' ms / ' + goodTps + ' tok/s (' + tpsGain + '×)';
+      document.getElementById('tBadTco').textContent = badGpus + '× H200 ($' + badTco + 'M)';
+      document.getElementById('tGoodTco').textContent = goodGpus + '× H200 ($' + goodTco + 'M，省 $' + savedM + 'M)';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① <strong>推荐并行切分</strong>: ' + goodTopo + '<br>' +
+        '② <strong>量化拐点判定 (B=' + batch + ')</strong>: ' + quantAdvice + '<br>' +
+        '③ <strong>投机解码判定 (B=' + batch + ')</strong>: ' + specAdvice;
+
+      const wBad = Math.min(320, Math.round((parseFloat(badTpot) / 80.0) * 320));
+      const wGood = Math.max(20, Math.round((parseFloat(goodTpot) / 80.0) * 320));
+      const wTpsBad = Math.min(320, Math.round((badTps / 3000.0) * 320));
+      const wTpsGood = Math.min(320, Math.round((goodTps / 3000.0) * 320));
+
+      document.getElementById('liveChart').innerHTML = `
+        <text x="18" y="28" fill="#38bdf8" font-size="13" font-weight="700">1. 单步解码延迟 TPOT 对比 (越短越快 · 机内 NVLink vs 跨机同步)</text>
+        <text x="18" y="56" fill="#cbd5e1" font-size="12">跨机纯 TP=16</text>
+        <rect x="130" y="42" width="${wBad}" height="18" rx="4" fill="#f43f5e"/>
+        <text x="${138 + wBad}" y="56" fill="#fda4af" font-size="12" font-weight="700">${badTpot} ms (通信阻塞)</text>
+
+        <text x="18" y="84" fill="#6ee7b7" font-size="12" font-weight="700">黄金切分组合</text>
+        <rect x="130" y="70" width="${wGood}" height="18" rx="4" fill="#10b981"/>
+        <text x="${138 + wGood}" y="84" fill="#6ee7b7" font-size="12" font-weight="700">${goodTpot} ms (提速 ${speedup}×)</text>
+
+        <line x1="18" y1="108" x2="540" y2="108" stroke="#1e293b" stroke-width="1"/>
+        <text x="18" y="132" fill="#38bdf8" font-size="13" font-weight="700">2. 单张 GPU 有效输出吞吐率 (tok/s/GPU · 越长越高)</text>
+        <text x="18" y="160" fill="#cbd5e1" font-size="12">反模式吞吐</text>
+        <rect x="130" y="146" width="${wTpsBad}" height="18" rx="4" fill="#64748b"/>
+        <text x="${138 + wTpsBad}" y="160" fill="#cbd5e1" font-size="12">${badTps} tok/s/GPU</text>
+
+        <text x="18" y="188" fill="#6ee7b7" font-size="12" font-weight="700">黄金切分吞吐</text>
+        <rect x="130" y="174" width="${wTpsGood}" height="18" rx="4" fill="#38bdf8"/>
+        <text x="${138 + wTpsGood}" y="188" fill="#38bdf8" font-size="12" font-weight="700">${goodTps} tok/s/GPU (提升 ${tpsGain}×)</text>
+      `;
+    }
+    recalc();
+  </script>
+</body>
+</html>
