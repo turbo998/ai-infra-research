@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#928 / #543 H5 Lab · 百 GB 大模型秒级弹性扩容 (SafeTensors GDS + 400G RDMA 广播 6.8s + vLLM 2.4s 休眠唤醒) 沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 56px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #10b981, #0284c7);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 26px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range] {
+      width: 100%;
+      padding: 7px;
+      background: var(--panel);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    svg { width: 100%; height: auto; display: block; border-radius: 10px; background: #090e1a; border: 1px solid #1e293b; }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">⚡ #928 · H5 LAB #543</span>
+        <strong style="margin-left:8px;" data-lang="zh">百 GB 大模型秒级弹性扩容：SafeTensors GDS + 400G RDMA 广播 (6.8s) 与 vLLM 2.4s 休眠唤醒沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">Sub-7s Model Weight Loading: SafeTensors GDS, 400G RDMA Broadcast &amp; vLLM 2.4s Sleep Mode Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-model-weight-loading-gds-rdma-broadcast-sleep-mode-928-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-model-weight-loading-gds-rdma-broadcast-sleep-mode-928-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-model-weight-loading-gds-rdma-broadcast-sleep-mode-928-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>⚡ 为什么 16 个副本并发扩容要等 14 分钟？单次 GDS 直读 + 400G RDMA 环状广播压至 6.8s，vLLM 内存休眠 2.4s 秒醒省 $2.31M</h1>
+        <p>彻底告别把 140GB 权重打进容器镜像的反模式：预切分 SafeTensors + 单次存储读取 + 400G RDMA P2P 环状多播，将常备防突发冗余热备卡从 48×H200 砍至 16×H200 (-66.7%)。</p>
+      </div>
+      <div data-lang="en">
+        <h1>⚡ Why Wait 14 Minutes for 16 Replicas to Scale Out? GDS + 400G RDMA Broadcast (6.8s) + vLLM Sleep Mode (2.4s) Saves $2.31M</h1>
+        <p>Stop baking 140GB weights into OCI images: combine TP-pre-sharded SafeTensors, single-read 400G RDMA Ring Broadcast (6.8s), and vLLM Host DDR5 Sleep Mode (2.4s wake) to cut warm standby buffers by 66.7%.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiCold">6.8 s (快 123.5×)</div>
+        <div class="lbl" data-lang="zh">16 副本并发冷扩容耗时（对比 S3/OCI 并发拉取的 840s）</div>
+        <div class="lbl" data-lang="en">Multi-Replica Cold Scale-Out Time (vs. 840s OCI/S3 Pull)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiWake">2.4 s (快 350×)</div>
+        <div class="lbl" data-lang="zh">vLLM Level-1 主机 DDR5 休眠唤醒耗时（免重建 CUDA 上下文）</div>
+        <div class="lbl" data-lang="en">vLLM Level-1 Host DDR5 Sleep Wake Time (350× Faster)</div>
+      </div>
+      <div class="kpi">
+        <div class="val">1 次存储读取</div>
+        <div class="lbl" data-lang="zh">RDMA Ring 广播下共享存储读取次数（无论扩容多少个副本）</div>
+        <div class="lbl" data-lang="en">Storage Reads Under RDMA Ring Broadcast (O(1) Gateway Load)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">16×H200 (-$2.31M)</div>
+        <div class="lbl" data-lang="zh">常备防突发热备卡数（较 48×H200 削减 -66.7%）</div>
+        <div class="lbl" data-lang="en">Warm-Standby Buffer GPUs (Saves 32× H200 / -$2.31M)</div>
+      </div>
+    </div>
+
+    <!-- 内联 SVG：16 副本并发拉爆存储 vs 单次读取 + 400G RDMA 环状广播 + 2.4s Sleep Mode -->
+    <div class="card">
+      <h2><span data-lang="zh">🏗️ 视觉图解：① 16 副本并发拉存储 (840s 雪崩) vs. 单次 GDS + 400G RDMA 环状广播 (6.8s) &amp; ② vLLM 2.4s 休眠唤醒</span><span data-lang="en">🏗️ Visual Diagram: ① 16-Pod Storage Stampede vs. 400G RDMA Ring Broadcast (6.8s) &amp; ② vLLM 2.4s Sleep Mode</span></h2>
+      <svg viewBox="0 0 1160 210" aria-label="RDMA Weight Broadcast and vLLM Sleep Mode Diagram">
+        <rect x="14" y="14" width="554" height="182" rx="12" fill="#1f1224" stroke="#f43f5e"/>
+        <text x="30" y="40" fill="#fda4af" font-size="14.5" font-weight="700">⛔ 传统并发拉取灾难：16 个新副本同时拉 140GB = 2.24 TB 瞬间打爆存储网关</text>
+        <rect x="30" y="58" width="520" height="54" rx="6" fill="#090e1a" stroke="#f43f5e"/>
+        <text x="44" y="80" fill="#fda4af" font-size="12" font-weight="700">S3 / OCI Registry (出口带宽被 16 个 Pod 平分) + 容器解压 tar.gz + Python CPU 拷贝</text>
+        <text x="44" y="100" fill="#cbd5e1" font-size="11.5">扩容等待长达 840 秒 (14 分钟)！为了不在扩容期间报错，被迫常年空转 48 张 H200 热备卡 ($3.46M)</text>
+        <text x="30" y="142" fill="#fbbf24" font-size="12" font-weight="700">• 铁律：严禁把 &gt;10GB 模型权重打包进容器镜像！必须将 &lt;3GB 容器与预切分 SafeTensors 解耦！</text>
+        <text x="30" y="168" fill="#cbd5e1" font-size="12">• KEDA 指标铁律：必须监控 `vllm:num_requests_waiting` 与 `kv_cache_usage_perc` (&gt;75%)</text>
+
+        <rect x="584" y="14" width="562" height="182" rx="12" fill="#092234" stroke="#10b981"/>
+        <text x="602" y="40" fill="#6ee7b7" font-size="14.5" font-weight="700">✅ 极速双引擎：① 6.8s GDS+RDMA 环状广播 &amp; ② 2.4s vLLM DDR5 休眠秒醒</text>
+        <rect x="602" y="56" width="524" height="56" rx="6" fill="#0f172a" stroke="#38bdf8"/>
+        <text x="616" y="78" fill="#38bdf8" font-size="12" font-weight="700">引擎 A (跨机冷扩容 6.8s)：Leader 副本 1 次 NVMe GDS 直读 ➔ 400G RDMA Ring P2P 广播至 16 副本</text>
+        <text x="616" y="98" fill="#cbd5e1" font-size="11.5">无论同时扩容 4 个还是 32 个副本，存储只读 1 遍，环状总线带宽恒定跑满 45 GB/s！</text>
+        <rect x="602" y="122" width="524" height="58" rx="6" fill="#059669"/>
+        <text x="616" y="144" fill="#fff" font-size="12" font-weight="700">引擎 B (本机潮汐秒醒 2.4s)：vLLM Level-1 Sleep Mode 将权重停泊在主机 Pinned DDR5</text>
+        <text x="616" y="166" fill="#fef08a" font-size="11.5">17.5 GB/卡 ÷ 52 GB/s PCIe Gen5 = 2.4 秒极速恢复 HBM 在线服务，热备冗余卡砍掉 66.7% (省 $2.31M)！</text>
+      </svg>
+    </div>
+
+    <div class="grid-2" style="margin-bottom:0;">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 交互式冷启动与热备计算器：调节模型权重大小与并发扩容副本数</span><span data-lang="en">🎛️ Interactive Cold-Start &amp; Standby Buffer Sizer</span></h2>
+
+        <label>
+          <span data-lang="zh">1. 模型总权重体积 (Total Model Weights GB)</span><span data-lang="en">1. Total Model Weight Size (GB)</span>
+          <strong id="vModel">140 GB (70B BF16 / 140B FP8)</strong>
+        </label>
+        <input type="range" id="sModel" min="70" max="670" step="30" value="140" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">2. 突发同时扩容副本数 (Concurrent Scale-Out Replicas N)</span><span data-lang="en">2. Concurrent Scale-Out Replicas (N)</span>
+          <strong id="vRep">16 个副本</strong>
+        </label>
+        <input type="range" id="sRep" min="4" max="32" step="4" value="16" oninput="recalc()">
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📊 实时动态对比：扩容就绪时间与所需的防突发冗余热备卡</span><span data-lang="en">📊 Live Chart: Scale-Out Time &amp; Required Warm-Standby GPUs</span></h2>
+        <svg id="liveChart" viewBox="0 0 560 195" aria-label="Dynamic Cold Start Chart"></svg>
+
+        <table>
+          <thead>
+            <tr>
+              <th>指标 / Metric</th>
+              <th>⛔ OCI/S3 并发冷拉取</th>
+              <th>✅ GDS+RDMA 广播 + vLLM 休眠</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>并发冷扩容就绪耗时</td>
+              <td id="tBadCold" style="color:#f43f5e;">840.0 s (14.0 min)</td>
+              <td id="tGoodCold" style="color:#38bdf8;font-weight:700;">6.8 s (快 123.5×)</td>
+            </tr>
+            <tr>
+              <td>vLLM Level-1 内存休眠秒醒耗时</td>
+              <td>不支持 (需重拉)</td>
+              <td id="tGoodWake" style="color:#10b981;font-weight:700;">2.4 s (快 350×)</td>
+            </tr>
+            <tr>
+              <td>常备防突发冗余热备卡 &amp; 3年 TCO</td>
+              <td id="tBadTco">48× H200 ($3.46M)</td>
+              <td id="tGoodTco" style="color:#10b981;font-weight:800;">16× H200 ($1.15M，省 $2.31M)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const mGb = parseInt(document.getElementById('sModel').value, 10);
+      const rep = parseInt(document.getElementById('sRep').value, 10);
+
+      document.getElementById('vModel').textContent = mGb + ' GB';
+      document.getElementById('vRep').textContent = rep + ' 个副本';
+
+      const mScale = mGb / 140.0;
+      const rScale = rep / 16.0;
+
+      const badSec = (840.0 * mScale * rScale).toFixed(1);
+      const gdsSec = (6.8 * mScale).toFixed(1);
+      const wakeSec = (2.4 * mScale).toFixed(1);
+      const speedupCold = Math.round(parseFloat(badSec) / parseFloat(gdsSec));
+      const speedupWake = Math.round(parseFloat(badSec) / parseFloat(wakeSec));
+
+      const badStandby = Math.max(8, Math.round((48 * rScale) / 4) * 4);
+      const goodStandby = Math.max(4, Math.round((16 * rScale) / 4) * 4);
+      const badTco = (badStandby * 0.072).toFixed(2);
+      const goodTco = (goodStandby * 0.072).toFixed(2);
+      const savedM = (parseFloat(badTco) - parseFloat(goodTco)).toFixed(2);
+
+      document.getElementById('kpiCold').textContent = gdsSec + ' s (快 ' + speedupCold + '×)';
+      document.getElementById('kpiWake').textContent = wakeSec + ' s (快 ' + speedupWake + '×)';
+      document.getElementById('kpiSaved').textContent = goodStandby + '×H200 (-$' + savedM + 'M)';
+
+      document.getElementById('tBadCold').textContent = badSec + ' s (' + (parseFloat(badSec) / 60.0).toFixed(1) + ' min)';
+      document.getElementById('tGoodCold').textContent = gdsSec + ' s (快 ' + speedupCold + '×)';
+      document.getElementById('tGoodWake').textContent = wakeSec + ' s (快 ' + speedupWake + '×)';
+      document.getElementById('tBadTco').textContent = badStandby + '× H200 ($' + badTco + 'M)';
+      document.getElementById('tGoodTco').textContent = goodStandby + '× H200 ($' + goodTco + 'M，省 $' + savedM + 'M)';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① <strong>传统并发拉取总流量</strong>: ' + rep + ' 副本 × ' + mGb + ' GB = <strong>' + ((rep * mGb) / 1000.0).toFixed(2) + ' TB</strong> 拥塞存储网关 (耗时 ' + badSec + 's)<br>' +
+        '② <strong>GDS + 400G RDMA Ring 广播</strong>: 存储仅读 1 次 (' + (mGb / 8.0).toFixed(1) + ' GB/卡)，<strong>' + gdsSec + ' 秒</strong> 完成 ' + rep + ' 副本分发<br>' +
+        '③ <strong>vLLM DRAM Sleep Mode</strong>: <strong>' + wakeSec + ' 秒</strong> 唤醒，常备热备卡从 ' + badStandby + ' 张缩至 <strong>' + goodStandby + ' 张 (省 $' + savedM + 'M)</strong>';
+
+      const wBad = 300;
+      const wGood = Math.max(18, Math.round((goodStandby / badStandby) * 300));
+
+      document.getElementById('liveChart').innerHTML = `
+        <text x="18" y="32" fill="#38bdf8" font-size="13" font-weight="700">为应对突发流量所需的常备闲置热备 H200 卡数对比</text>
+        <text x="18" y="72" fill="#cbd5e1" font-size="12">14分钟冷拉取</text>
+        <rect x="145" y="56" width="${wBad}" height="22" rx="4" fill="#f43f5e"/>
+        <text x="${153 + wBad}" y="72" fill="#fda4af" font-size="12" font-weight="700">${badStandby}× H200 ($${badTco}M · 启动耗时 ${badSec}s)</text>
+
+        <text x="18" y="122" fill="#6ee7b7" font-size="12" font-weight="700">GDS广播+秒醒</text>
+        <rect x="145" y="106" width="${wGood}" height="24" rx="4" fill="#10b981"/>
+        <text x="${153 + wGood}" y="123" fill="#6ee7b7" font-size="12.5" font-weight="700">${goodStandby}× H200 ($${goodTco}M · ${wakeSec}s 秒醒 · 省 $${savedM}M!)</text>
+
+        <text x="18" y="166" fill="#94a3b8" font-size="11.5">扩容副本数越多 (${rep} 副本)，RDMA P2P 环状广播相比并发拉存储的加速倍数越大 (当前快 ${speedupCold}×)</text>
+      `;
+    }
+    recalc();
+  </script>
+</body>
+</html>
