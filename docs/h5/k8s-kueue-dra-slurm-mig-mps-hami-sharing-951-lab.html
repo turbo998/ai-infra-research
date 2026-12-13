@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#951 / #566 H5 Lab · 智算集群调度 (K8s Kueue+DRA vs Slurm) 与 GPU 切卡共享 (MIG vs MPS vs HAMi) 沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 48px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #0284c7, #10b981);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 27px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 6px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    .bar-row { margin: 10px 0; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
+    .bar-track { height: 22px; background: #090d16; border-radius: 6px; overflow: hidden; display: flex; border: 1px solid #1e293b; }
+    .bar-seg { height: 100%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; transition: width 0.25s; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">⚙️ #951 · H5 LAB #566</span>
+        <strong style="margin-left:8px;" data-lang="zh">智算集群调度 (K8s Kueue+DRA vs Slurm) 与 GPU 切卡共享 (MIG vs MPS vs HAMi) 算卡沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">GPU Orchestration (K8s Kueue+DRA vs. Slurm) &amp; Sharing (MIG vs. MPS vs. HAMi) Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-k8s-kueue-dra-slurm-mig-mps-hami-sharing-951-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-k8s-kueue-dra-slurm-mig-mps-hami-sharing-951-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-k8s-kueue-dra-slurm-mig-mps-hami-sharing-951-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>⚙️ 为什么多部门小模型严禁用 CUDA MPS 共卡？4×H200 硬件 MIG (0% 故障传染) + Kueue 训推潮汐共池省下 76×H200 ($5.47M)</h1>
+        <p>面向 Cloud &amp; AI Solution Architect：拖动小模型数量、在线推理卡数与训练需求，实时对比独立 Slurm+K8s 烟囱 (144×H200) vs. 统一 K8s Kueue TAS + 1g.18gb 硬件 MIG 池 (68×H200)。</p>
+      </div>
+      <div data-lang="en">
+        <h1>⚙️ Why Untrusted Multi-Tenant Pods Must Use Hardware MIG Over MPS: K8s Kueue + 4×H200 MIG Saves 76×H200 ($5.47M)</h1>
+        <p>For Cloud &amp; AI Solution Architects: Interactive sizer for 1g.18gb Hardware MIG consolidation, Kueue Cohort nighttime training borrowing, and MIG vs. MPS vs. HAMi isolation.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiMig">4×H200 (vs 28卡)</div>
+        <div class="lbl" data-lang="zh">28 个小模型通过 1g.18gb 硬件 MIG 合并后所需卡数</div>
+        <div class="lbl" data-lang="en">Hardware MIG GPUs for 28 Small Models (vs. 28 Whole GPUs)</div>
+      </div>
+      <div class="kpi">
+        <div class="val">0.0% 故障传染</div>
+        <div class="lbl" data-lang="zh">硬件 MIG 邻卡 OOM/Xid 崩溃爆炸半径（对比 MPS 100%）</div>
+        <div class="lbl" data-lang="en">Hardware MIG Fault Blast Radius (vs. 100% on CUDA MPS)</div>
+      </div>
+      <div class="kpi">
+        <div class="val">86.4% (vs 38.5%)</div>
+        <div class="lbl" data-lang="zh">Kueue 训推潮汐借卡后 24 小时综合算力利用率</div>
+        <div class="lbl" data-lang="en">24-Hour Fleet Utilization via Kueue Nighttime Borrowing</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">68×H200 (-$5.47M)</div>
+        <div class="lbl" data-lang="zh">推荐总规模与较 144×H200 训推分离烟囱 3 年净省</div>
+        <div class="lbl" data-lang="en">Unified Fleet &amp; 3-Year TCO Saved vs. 144×H200 Silos</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 小模型硬件 MIG 切卡与训推潮汐共池计算器</span><span data-lang="en">🎛️ Hardware MIG &amp; Kueue Tidal Pool Calculator</span></h2>
+
+        <label>
+          <span data-lang="zh">① 企业 &lt;18GB 轻量小模型服务总数 (Small Models Count)</span><span data-lang="en">1. Number of &lt;18GB Small Models (Embedding/Rerank/OCR)</span>
+          <strong id="vSmall">28 个小模型</strong>
+        </label>
+        <input type="range" id="sSmall" min="7" max="70" step="7" value="28" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">② 日间在线大模型推理基荷卡数 (Daytime Serving GPUs)</span><span data-lang="en">2. Daytime Online LLM Serving GPUs</span>
+          <strong id="vServ">64× H200</strong>
+        </label>
+        <input type="range" id="sServ" min="16" max="128" step="16" value="64" oninput="recalc()">
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📊 训推分离烟囱 vs. Kueue+MIG 共池 &amp; 四大切卡横评</span><span data-lang="en">📊 Silos vs. Unified Kueue+MIG &amp; 4-Sharing Matrix</span></h2>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span>⛔ 传统烟囱：整卡跑小模型(28) + K8s推理(64) + 独立Slurm训练(52)</span>
+            <strong id="barSiloTxt" style="color:#f43f5e;">144× H200 ($10.37M)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" style="width:100%;background:#f43f5e;">144× H200 ($10.37M)</div>
+          </div>
+        </div>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span>✅ 统一共池：4×H200 硬件 MIG + 64×H200 日间推理/夜间微调潮汐复用</span>
+            <strong id="barUniTxt" style="color:#10b981;">68× H200 ($4.90M · 省 $5.47M ✅)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segUni" style="width:47.2%;background:#10b981;">68× H200 (-52.8%)</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>GPU 切卡技术 / Tech</th>
+              <th>显存与算力隔离</th>
+              <th>邻卡崩溃传染率</th>
+              <th>生产适用定级</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>✅ <strong>NVIDIA 硬件 MIG</strong></td>
+              <td style="color:#10b981;font-weight:700;">物理显存通道+SM硬切</td>
+              <td style="color:#10b981;font-weight:700;"><strong>0.0% (独立硬件域)</strong></td>
+              <td><strong>多租户生产小模型唯一标准</strong></td>
+            </tr>
+            <tr>
+              <td>⚠️ CUDA MPS</td>
+              <td>共享上下文百分比</td>
+              <td style="color:#f43f5e;font-weight:700;">100% (1崩全崩)</td>
+              <td>仅限单租户内部 RLHF 同卡加速</td>
+            </tr>
+            <tr>
+              <td>🔧 HAMi / vGPU 拦截</td>
+              <td>驱动 API 配额拦截</td>
+              <td>中等 (共享内核上下文)</td>
+              <td>研发 Jupyter/VS Code 调试池</td>
+            </tr>
+            <tr>
+              <td>⛔ K8s Time-Slicing</td>
+              <td>0 显存隔离 (易 OOM)</td>
+              <td style="color:#f43f5e;">100%</td>
+              <td>生产严禁使用</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const small = parseInt(document.getElementById('sSmall').value, 10);
+      const serv = parseInt(document.getElementById('sServ').value, 10);
+
+      document.getElementById('vSmall').textContent = small + ' 个小模型';
+      document.getElementById('vServ').textContent = serv + '× H200';
+
+      const migGpus = Math.ceil(small / 7.0);
+      const trainSilo = Math.round(serv * 0.8125);
+      const siloTotal = small + serv + trainSilo;
+      const uniTotal = migGpus + serv;
+
+      const siloM = (siloTotal * 0.072).toFixed(2);
+      const uniM = (uniTotal * 0.072).toFixed(2);
+      const savedM = (parseFloat(siloM) - parseFloat(uniM)).toFixed(2);
+      const savedPct = ((savedM / parseFloat(siloM)) * 100.0).toFixed(1);
+
+      document.getElementById('kpiMig').textContent = migGpus + '×H200 (vs ' + small + '卡)';
+      document.getElementById('kpiSaved').textContent = uniTotal + '×H200 (-$' + savedM + 'M)';
+
+      document.getElementById('barSiloTxt').textContent = siloTotal + '× H200 ($' + siloM + 'M)';
+      document.getElementById('barUniTxt').textContent = uniTotal + '× H200 ($' + uniM + 'M · 省 $' + savedM + 'M ✅)';
+      document.getElementById('segUni').style.width = ((uniTotal / siloTotal) * 100).toFixed(1) + '%';
+      document.getElementById('segUni').textContent = uniTotal + '× H200 (-' + savedPct + '%)';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① 硬件 MIG 切卡公式: ⌈' + small + ' 个小模型 ÷ 7 (1g.18gb/H200)⌉ = <strong>仅需 ' + migGpus + '×H200 (直接省下 ' + (small - migGpus) + ' 张整卡，0.0% 故障传染!)</strong><br>' +
+        '② Kueue 训推潮汐借卡: 日间 ' + serv + '×H200 跑在线推理，夜间 22:00–07:00 自动借出 <strong>' + Math.round(serv * 0.75) + '×H200</strong> 跑微调训练 (免建 ' + trainSilo + ' 卡独立 Slurm 集群!)<br>' +
+        '③ 3 年总 TCO: 独立烟囱 ' + siloTotal + ' 卡 ($' + siloM + 'M) ➔ <strong>统一共池 ' + uniTotal + ' 卡 ($' + uniM + 'M，净省 $' + savedM + 'M)</strong>';
+    }
+    recalc();
+  </script>
+</body>
+</html>
