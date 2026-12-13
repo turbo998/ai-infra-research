@@ -3,7 +3,7 @@
 > 🌐 **Language / 语言**: **简体中文 (Chinese)** | **[English (`enterprise-realtime-voice-agent-webrtc-ttfa-957-faq.en.md`)](enterprise-realtime-voice-agent-webrtc-ttfa-957-faq.en.md)**
 > 📱 **交互式 H5 精读页 (`#572`)**: **[打开 2,000 路并发语音客服 TTFA 五段延迟计算器、Realtime API vs 流式级联 vs 原生 Omni 选型沙盘](../h5/realtime-voice-agent-webrtc-ttfa-957-lab.html)**
 > 🧮 **独立容量计算器 (Standalone Sizer)**: **[enterprise-realtime-voice-agent-webrtc-ttfa-957-sizer.html](../reports/enterprise-realtime-voice-agent-webrtc-ttfa-957-sizer.html)** · **🃏 7-Card 4:5 评测卡**: **[enterprise-realtime-voice-agent-webrtc-ttfa-957-cards.html](../reports/enterprise-realtime-voice-agent-webrtc-ttfa-957-cards.html)**
-> 🔗 **关联专题 (Related Deep Dives)**: [五大业务场景 SLA 与 P99 尾延迟 (`#935`)](enterprise-five-scenario-sla-ttft-tpot-itl-goodput-935-faq.md) · [多模态 EPD 三池解耦 (`#949`)](enterprise-long-context-multimodal-epd-cluster-949-faq.md)
+> 🔗 **关联专题 (Related Deep Dives)**: [五大业务场景 SLA 与 P99 尾延迟 (`#935`)](enterprise-five-scenario-sla-ttft-tpot-itl-goodput-935-faq.md) · [多模态 EPD 三池解耦 (`#949`)](enterprise-long-context-multimodal-cluster-selection-949-faq.md)
 
 ![Enterprise Realtime Voice Agent Selection Summary](../../assets/svg/enterprise-realtime-voice-agent-webrtc-ttfa-957-faq-summary.svg)
 
