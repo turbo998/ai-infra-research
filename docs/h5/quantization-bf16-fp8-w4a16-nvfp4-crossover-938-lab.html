@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#938 / #553 H5 Lab · 硬件量化选型 (BF16 / 128×128 Block-FP8 / W4A16 AWQ / Blackwell NVFP4) 与 Batch=24 反转沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 48px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #8b5cf6, #10b981);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 27px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 6px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    .bar-row { margin: 10px 0; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
+    .bar-track { height: 22px; background: #090d16; border-radius: 6px; overflow: hidden; display: flex; border: 1px solid #1e293b; }
+    .bar-seg { height: 100%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; transition: width 0.25s; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">🔬 #938 · H5 LAB #553</span>
+        <strong style="margin-left:8px;" data-lang="zh">硬件量化精度与吞吐权衡 (BF16 / 128×128 Block-FP8 / W4A16 / NVFP4) 与 Batch=24 反转沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">Quantization Selection (BF16 / Block-FP8 / W4A16 / NVFP4) &amp; Batch=24 Crossover Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../h5-academy/05-parallelism-acceleration.html">📚 05 并行分册</a>
+        <a href="../components/enterprise-quantization-bf16-fp8-w4a16-nvfp4-crossover-938-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-quantization-bf16-fp8-w4a16-nvfp4-crossover-938-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-quantization-bf16-fp8-w4a16-nvfp4-crossover-938-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>🔬 为什么 Batch&gt;24 时 4-bit W4A16 反而比 8-bit FP8 慢 24%？128×128 Block-FP8 (99.8% 精度) 与 NVFP4 省下 $6.48M</h1>
+        <p>面向 Cloud &amp; AI Solution Architect：拖动并发 Batch 滑块，实时观测 W4A16 寄存器反量化回 16-bit Tensor Core (989 TFLOPS) 与原生 W8A8 Block-FP8 (1,979 TFLOPS) 在 Batch=24 处的吞吐反转曲线。</p>
+      </div>
+      <div data-lang="en">
+        <h1>🔬 Why 4-Bit W4A16 Is 24% Slower Than 8-Bit FP8 Above Batch=24: 128×128 Block-FP8 &amp; Blackwell NVFP4 Save $6.48M</h1>
+        <p>For Cloud &amp; AI Solution Architects: Interactive comparison of BF16, W4A16 AWQ, 128×128 Block-Scaled FP8, and Blackwell NVFP4 across batch sizes and QPS targets.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiWinner">W8A8 Block-FP8</div>
+        <div class="lbl" data-lang="zh">当前并发 Batch 下 Hopper (H200) 最优精度</div>
+        <div class="lbl" data-lang="en">Optimal Hopper Precision at Current Batch Size</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiThru">1,880 tok/s (+32%)</div>
+        <div class="lbl" data-lang="zh">Block-FP8 单卡吞吐（对比 W4A16 AWQ 1,420 tok/s）</div>
+        <div class="lbl" data-lang="en">Block-FP8 Per-GPU Throughput (vs. W4A16 AWQ)</div>
+      </div>
+      <div class="kpi">
+        <div class="val">99.8% / 99.4%</div>
+        <div class="lbl" data-lang="zh">128×128 Block-FP8 / Blackwell NVFP4 精度保持率</div>
+        <div class="lbl" data-lang="en">Accuracy Retention (Block-FP8 / NVFP4 vs. BF16)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">-$5.76M ~ -$6.48M</div>
+        <div class="lbl" data-lang="zh">48×H200 (FP8) / 24×B200 (NVFP4) 较 128×H200 (BF16) 净省</div>
+        <div class="lbl" data-lang="en">3-Year TCO Saved vs. 128×H200 BF16 Baseline</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ Batch=24 反量化反转点与三代硬件算卡器</span><span data-lang="en">🎛️ Batch=24 Dequantization Crossover &amp; Sizer</span></h2>
+
+        <label>
+          <span data-lang="zh">① 单实例运行并发批大小 (Active Batch Size B)</span><span data-lang="en">1. Active Decode Batch Size (B)</span>
+          <strong id="vBatch">64 reqs (B &gt; 24 高并发区)</strong>
+        </label>
+        <input type="range" id="sBatch" min="4" max="128" step="4" value="64" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">② 集群目标总并发请求率 (Target Peak QPS @ 671B MoE)</span><span data-lang="en">2. Target Cluster Request Rate (QPS)</span>
+          <strong id="vQps">900 QPS</strong>
+        </label>
+        <input type="range" id="sQps" min="150" max="1800" step="150" value="900" oninput="recalc()">
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📊 当前 Batch 下四大精度单卡吞吐实时对比</span><span data-lang="en">📊 Live Per-GPU Throughput Across 4 Quantization Formats</span></h2>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span data-lang="zh">⛔ BF16 (W16A16 · 1,342GB 权重跨双机 · 989 TFLOPS)</span>
+            <span data-lang="en">BF16 (W16A16 · 1,342GB Across 2 Nodes)</span>
+            <strong id="barBf16Txt">720 tok/s/GPU</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segBf16" style="width:18.7%;background:#f43f5e;">720</div>
+          </div>
+        </div>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span data-lang="zh">⚠️ W4A16 AWQ (仅权重量化 · 寄存器反量化回 16-bit Tensor Core)</span>
+            <span data-lang="en">W4A16 AWQ (Dequantizes to 16-bit Tensor Cores)</span>
+            <strong id="barAwqTxt">1,420 tok/s/GPU</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segAwq" style="width:36.9%;background:#f59e0b;">1,420</div>
+          </div>
+        </div>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span data-lang="zh">✅ 128×128 Block-FP8 (H200 原生 8-bit 1,979 TFLOPS · 0 反量化)</span>
+            <span data-lang="en">128×128 Block-FP8 (H200 Native 8-bit 1,979 TFLOPS)</span>
+            <strong id="barFp8Txt" style="color:#10b981;">1,880 tok/s/GPU (H200 冠军 ✅)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segFp8" style="width:48.8%;background:#10b981;">1,880</div>
+          </div>
+        </div>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span data-lang="zh">🚀 Blackwell NVFP4 (B200 原生 4-bit 9,000 TFLOPS · 16元素双级缩放)</span>
+            <span data-lang="en">Blackwell NVFP4 (B200 Native 4-bit 9,000 TFLOPS)</span>
+            <strong id="barFp4Txt" style="color:#38bdf8;">3,850 tok/s/GPU (下一代王牌 🚀)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segFp4" style="width:100%;background:#0284c7;">3,850</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>精度格式 / Format</th>
+              <th>671B 权重显存</th>
+              <th>精度保持</th>
+              <th>900 QPS 所需卡数 &amp; 3年 TCO</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>⛔ BF16 (W16A16)</td>
+              <td>1,342 GB (需2台H200)</td>
+              <td>100.0%</td>
+              <td id="tBf16">128× H200 ($9.22M)</td>
+            </tr>
+            <tr>
+              <td>⚠️ W4A16 AWQ</td>
+              <td>336 GB</td>
+              <td>98.2%</td>
+              <td id="tAwq">64× H200 ($4.61M)</td>
+            </tr>
+            <tr>
+              <td>✅ <strong>128×128 Block-FP8</strong></td>
+              <td><strong>671 GB (单机8×H200!)</strong></td>
+              <td style="color:#10b981;font-weight:700;">99.8%</td>
+              <td id="tFp8" style="color:#10b981;font-weight:700;">48× H200 ($3.46M, 省 $5.76M)</td>
+            </tr>
+            <tr>
+              <td>🚀 <strong>Blackwell NVFP4</strong></td>
+              <td><strong>336 GB</strong></td>
+              <td style="color:#38bdf8;font-weight:700;">99.4%</td>
+              <td id="tFp4" style="color:#38bdf8;font-weight:700;">24× B200 ($2.74M, 省 $6.48M)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const batch = parseInt(document.getElementById('sBatch').value, 10);
+      const qps = parseInt(document.getElementById('sQps').value, 10);
+
+      document.getElementById('vBatch').textContent = batch + ' reqs (' + (batch <= 24 ? 'B ≤ 24 低并发访存区' : 'B > 24 高并发算力区') + ')';
+      document.getElementById('vQps').textContent = qps + ' QPS';
+
+      const bf16Thru = Math.round(140 + batch * 9.0);
+      const awqThru = batch <= 24 ? Math.round(280 + batch * 28.0) : Math.round(956 + (batch - 24) * 11.6);
+      const fp8Thru = batch <= 24 ? Math.round(210 + batch * 28.5) : Math.round(894 + (batch - 24) * 24.65);
+      const fp4Thru = Math.round(fp8Thru * 2.048);
+
+      const scale = qps / 900.0;
+      const nBf16 = Math.max(16, Math.round(128 * scale / 8) * 8);
+      const nAwq = Math.max(8, Math.round(64 * scale / 8) * 8);
+      const nFp8 = Math.max(8, Math.round(48 * scale / 8) * 8);
+      const nFp4 = Math.max(4, Math.round(24 * scale / 4) * 4);
+
+      const mBf16 = (nBf16 * 0.072).toFixed(2);
+      const mAwq = (nAwq * 0.072).toFixed(2);
+      const mFp8 = (nFp8 * 0.072).toFixed(2);
+      const mFp4 = (nFp4 * 0.114).toFixed(2);
+
+      const savedFp8 = (parseFloat(mBf16) - parseFloat(mFp8)).toFixed(2);
+      const savedFp4 = (parseFloat(mBf16) - parseFloat(mFp4)).toFixed(2);
+
+      document.getElementById('kpiWinner').textContent = batch <= 24 ? 'W4A16 (低并发) / FP8' : 'W8A8 Block-FP8 ✅';
+      document.getElementById('kpiThru').textContent = fp8Thru.toLocaleString() + ' vs ' + awqThru.toLocaleString() + ' tok/s';
+      document.getElementById('kpiSaved').textContent = '-$' + savedFp8 + 'M ~ -$' + savedFp4 + 'M';
+
+      document.getElementById('barBf16Txt').textContent = bf16Thru.toLocaleString() + ' tok/s/GPU';
+      document.getElementById('segBf16').style.width = Math.min(100, (bf16Thru / fp4Thru) * 100) + '%';
+      document.getElementById('segBf16').textContent = bf16Thru;
+
+      document.getElementById('barAwqTxt').textContent = awqThru.toLocaleString() + ' tok/s/GPU';
+      document.getElementById('segAwq').style.width = Math.min(100, (awqThru / fp4Thru) * 100) + '%';
+      document.getElementById('segAwq').textContent = awqThru;
+
+      document.getElementById('barFp8Txt').textContent = fp8Thru.toLocaleString() + ' tok/s/GPU (' + (fp8Thru >= awqThru ? '超越 W4A16 ✅' : '接近 W4A16') + ')';
+      document.getElementById('segFp8').style.width = Math.min(100, (fp8Thru / fp4Thru) * 100) + '%';
+      document.getElementById('segFp8').textContent = fp8Thru;
+
+      document.getElementById('barFp4Txt').textContent = fp4Thru.toLocaleString() + ' tok/s/GPU';
+      document.getElementById('segFp4').textContent = fp4Thru;
+
+      document.getElementById('tBf16').textContent = nBf16 + '× H200 ($' + mBf16 + 'M)';
+      document.getElementById('tAwq').textContent = nAwq + '× H200 ($' + mAwq + 'M)';
+      document.getElementById('tFp8').textContent = nFp8 + '× H200 ($' + mFp8 + 'M, 省 $' + savedFp8 + 'M)';
+      document.getElementById('tFp4').textContent = nFp4 + '× B200 ($' + mFp4 + 'M, 省 $' + savedFp4 + 'M)';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① Batch=24 反量化反转机制: 当前 B=' + batch + ' ➔ W8A8 Block-FP8 (<strong>' + fp8Thru + ' tok/s</strong>, 1,979 TFLOPS) vs. W4A16 AWQ (<strong>' + awqThru + ' tok/s</strong>, 989 TFLOPS + 反量化开销)<br>' +
+        '② 单机装机红线: 671B BF16 (1,342GB) 撑爆单机 8×H200 (1,128GB) · <strong>Block-FP8 (671GB) 单机轻松装下 + 99.8% 无损精度</strong><br>' +
+        '③ 3 年 TCO 对比: BF16 $' + mBf16 + 'M ➔ <strong>Block-FP8 $' + mFp8 + 'M (省 $' + savedFp8 + 'M)</strong> ➔ <strong>Blackwell NVFP4 $' + mFp4 + 'M (省 $' + savedFp4 + 'M)</strong>';
+    }
+    recalc();
+  </script>
+</body>
+</html>
