@@ -3,7 +3,7 @@
 > 🌐 **Language / 语言**: **简体中文 (Chinese)** | **[English (`enterprise-tpm-tps-ptu-littles-law-sla-metrics-915-faq.en.md`)](enterprise-tpm-tps-ptu-littles-law-sla-metrics-915-faq.en.md)**
 > 📱 **交互式 H5 精读页 (`🏆 #530 里程碑`)**: **[打开 TPM/TPS/PTU 换算、Little's Law 并发与五大场景 SLA 交互沙盘 H5](../h5/tpm-tps-ptu-littles-law-sla-915-lab.html)**
 > 🧮 **独立容量计算器 (Standalone Sizer)**: **[enterprise-tpm-tps-ptu-littles-law-sla-metrics-915-sizer.html](../reports/enterprise-tpm-tps-ptu-littles-law-sla-metrics-915-sizer.html)** · **🃏 7-Card 4:5 评测卡**: **[enterprise-tpm-tps-ptu-littles-law-sla-metrics-915-cards.html](../reports/enterprise-tpm-tps-ptu-littles-law-sla-metrics-915-cards.html)**
-> 🔗 **关联专题 (Related Deep Dives)**: [三道水位线算卡 (`#914`)](enterprise-gpu-capacity-three-watermarks-vram-bandwidth-roofline-914-faq.md) · [6 册 H5 精学馆第 1 & 2 册](../h5-academy/01-metrics-lifecycle.html)
+> 🔗 **关联专题 (Related Deep Dives)**: [三道水位线算卡 (`#914`)](enterprise-gpu-capacity-three-watermarks-vram-bandwidth-roofline-914-faq.md) · [6 册 H5 精学馆第 1 & 2 册](../h5-academy/01-metrics.html)
 
 ![Enterprise TPM TPS PTU Conversion & Little's Law SLA Metrics Summary](../../assets/svg/enterprise-tpm-tps-ptu-littles-law-sla-metrics-915-faq-summary.svg)
 

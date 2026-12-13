@@ -3,7 +3,7 @@
 > 🌐 **Language**: **[简体中文 (`enterprise-nvlink-ib-rocev2-gpudirect-dcqcn-busbw-913-faq.md`)](enterprise-nvlink-ib-rocev2-gpudirect-dcqcn-busbw-913-faq.md)** | **English**
 > 📱 **Interactive H5 Study Lab (`#528`)**: **[Open NVLink vs. IB/RoCEv2, GPUDirect Zero-Copy, DCQCN Watermarks & busbw Sizer H5 Lab](../h5/nvlink-ib-rocev2-gpudirect-dcqcn-913-lab.html)**
 > 🧮 **Standalone Sizer**: **[enterprise-nvlink-ib-rocev2-gpudirect-dcqcn-busbw-913-sizer.html](../reports/enterprise-nvlink-ib-rocev2-gpudirect-dcqcn-busbw-913-sizer.html)** · **🃏 7-Card 4:5 Visual Deck**: **[enterprise-nvlink-ib-rocev2-gpudirect-dcqcn-busbw-913-cards.html](../reports/enterprise-nvlink-ib-rocev2-gpudirect-dcqcn-busbw-913-cards.html)**
-> 🔗 **Related Deep Dives**: [IB vs. RoCEv2 Fundamentals (`ib-vs-ethernet-roce-selection-faq.en.md`)](ib-vs-ethernet-roce-selection-faq.en.md) · [2-Tier Rail-Optimized + PXN BOM Sizer (`#847`)](enterprise-rdma-rail-optimized-vs-fattree-pxn-optical-bom-sizer-faq.en.md) · [H5 Academy Chapter 06](../h5-academy/06-rdma-fabric.html)
+> 🔗 **Related Deep Dives**: [IB vs. RoCEv2 Fundamentals (`ib-vs-ethernet-roce-selection-faq.en.md`)](ib-vs-ethernet-roce-selection-faq.en.md) · [2-Tier Rail-Optimized + PXN BOM Sizer (`#847`)](enterprise-rdma-rail-optimized-vs-fattree-pxn-optical-bom-sizer-faq.en.md) · [H5 Academy Chapter 06](../h5-academy/06-rdma-roce-nvlink.html)
 
 ![Enterprise AI High-Speed Network NVLink vs IB/RoCEv2 Summary](../../assets/svg/enterprise-nvlink-ib-rocev2-gpudirect-dcqcn-busbw-913-faq-summary.svg)
 

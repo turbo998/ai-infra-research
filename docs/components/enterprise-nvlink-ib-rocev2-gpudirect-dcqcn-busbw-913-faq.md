@@ -3,7 +3,7 @@
 > 🌐 **Language / 语言**: **简体中文 (Chinese)** | **[English (`enterprise-nvlink-ib-rocev2-gpudirect-dcqcn-busbw-913-faq.en.md`)](enterprise-nvlink-ib-rocev2-gpudirect-dcqcn-busbw-913-faq.en.md)**
 > 📱 **交互式 H5 精读页 (`#528`)**: **[打开 NVLink vs. IB/RoCEv2、GPUDirect 零拷贝、ECN/PFC 水线与 busbw 换算交互沙盘 H5](../h5/nvlink-ib-rocev2-gpudirect-dcqcn-913-lab.html)**
 > 🧮 **独立容量计算器 (Standalone Sizer)**: **[enterprise-nvlink-ib-rocev2-gpudirect-dcqcn-busbw-913-sizer.html](../reports/enterprise-nvlink-ib-rocev2-gpudirect-dcqcn-busbw-913-sizer.html)** · **🃏 7-Card 4:5 评测卡**: **[enterprise-nvlink-ib-rocev2-gpudirect-dcqcn-busbw-913-cards.html](../reports/enterprise-nvlink-ib-rocev2-gpudirect-dcqcn-busbw-913-cards.html)**
-> 🔗 **关联专题 (Related Deep Dives)**: [IB vs. RoCEv2 基础 FAQ (`ib-vs-ethernet-roce-selection-faq.md`)](ib-vs-ethernet-roce-selection-faq.md) · [两层轨优化与 PXN 光铜 BOM (`#847`)](enterprise-rdma-rail-optimized-vs-fattree-pxn-optical-bom-sizer-faq.md) · [6 册 H5 精学馆第 6 册](../h5-academy/06-rdma-fabric.html)
+> 🔗 **关联专题 (Related Deep Dives)**: [IB vs. RoCEv2 基础 FAQ (`ib-vs-ethernet-roce-selection-faq.md`)](ib-vs-ethernet-roce-selection-faq.md) · [两层轨优化与 PXN 光铜 BOM (`#847`)](enterprise-rdma-rail-optimized-vs-fattree-pxn-optical-bom-sizer-faq.md) · [6 册 H5 精学馆第 6 册](../h5-academy/06-rdma-roce-nvlink.html)
 
 ![Enterprise AI High-Speed Network NVLink vs IB/RoCEv2 Summary](../../assets/svg/enterprise-nvlink-ib-rocev2-gpudirect-dcqcn-busbw-913-faq-summary.svg)
 

@@ -3,7 +3,7 @@
 > 🌐 **Language / 语言**: **简体中文 (Chinese)** | **[English (`enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-faq.en.md`)](enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-faq.en.md)**
 > 📱 **交互式 H5 精读页 (`#527`)**: **[打开 TP/PP/DP/EP 四大并行与推理加速黄金切分交互沙盘 H5](../h5/dense-moe-tp-pp-dp-ep-parallelism-912-lab.html)**
 > 🧮 **独立容量计算器 (Standalone Sizer)**: **[enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-sizer.html](../reports/enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-sizer.html)** · **🃏 7-Card 4:5 评测卡**: **[enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-cards.html](../reports/enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-cards.html)**
-> 🔗 **关联专题 (Related Deep Dives)**: [PD 分离与跨机 KV 带宽 (`#911`)](enterprise-pd-disaggregation-kv-rdma-dynamo-mooncake-911-faq.md) · [MoE EPLB 冗余均衡 (`#846`)](enterprise-moe-eplb-dynamic-expert-load-balancing-deepep-straggler-sizer-faq.md) · [6 册 H5 精学馆第 5 册](../h5-academy/05-parallelism-accel.html)
+> 🔗 **关联专题 (Related Deep Dives)**: [PD 分离与跨机 KV 带宽 (`#911`)](enterprise-pd-disaggregation-kv-rdma-dynamo-mooncake-911-faq.md) · [MoE EPLB 冗余均衡 (`#846`)](enterprise-moe-eplb-dynamic-expert-load-balancing-deepep-straggler-sizer-faq.md) · [6 册 H5 精学馆第 5 册](../h5-academy/05-parallelism-acceleration.html)
 
 ![Enterprise LLM Parallelism & Acceleration Matrix Summary](../../assets/svg/enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-faq-summary.svg)
 

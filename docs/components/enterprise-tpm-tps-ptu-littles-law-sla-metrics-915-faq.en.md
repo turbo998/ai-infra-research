@@ -3,7 +3,7 @@
 > 🌐 **Language**: **[简体中文 (`enterprise-tpm-tps-ptu-littles-law-sla-metrics-915-faq.md`)](enterprise-tpm-tps-ptu-littles-law-sla-metrics-915-faq.md)** | **English**
 > 📱 **Interactive H5 Study Lab (`🏆 #530 Milestone`)**: **[Open TPM/TPS/PTU Conversion, Little's Law Concurrency & Five-Scenario SLA Interactive H5 Lab](../h5/tpm-tps-ptu-littles-law-sla-915-lab.html)**
 > 🧮 **Standalone Sizer**: **[enterprise-tpm-tps-ptu-littles-law-sla-metrics-915-sizer.html](../reports/enterprise-tpm-tps-ptu-littles-law-sla-metrics-915-sizer.html)** · **🃏 7-Card 4:5 Visual Deck**: **[enterprise-tpm-tps-ptu-littles-law-sla-metrics-915-cards.html](../reports/enterprise-tpm-tps-ptu-littles-law-sla-metrics-915-cards.html)**
-> 🔗 **Related Deep Dives**: [Three-Watermark GPU Sizer (`#914`)](enterprise-gpu-capacity-three-watermarks-vram-bandwidth-roofline-914-faq.en.md) · [H5 Academy Chapters 01 & 02](../h5-academy/01-metrics-lifecycle.html)
+> 🔗 **Related Deep Dives**: [Three-Watermark GPU Sizer (`#914`)](enterprise-gpu-capacity-three-watermarks-vram-bandwidth-roofline-914-faq.en.md) · [H5 Academy Chapters 01 & 02](../h5-academy/01-metrics.html)
 
 ![Enterprise TPM TPS PTU Conversion & Little's Law SLA Metrics Summary](../../assets/svg/enterprise-tpm-tps-ptu-littles-law-sla-metrics-915-faq-summary.svg)
 

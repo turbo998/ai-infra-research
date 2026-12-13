@@ -3,7 +3,7 @@
 > 🌐 **Language**: **[简体中文 (`enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-faq.md`)](enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-faq.md)** | **English**
 > 📱 **Interactive H5 Study Lab (`#527`)**: **[Open TP/PP/DP/EP Parallelism & Acceleration Golden Matrix Interactive H5 Lab](../h5/dense-moe-tp-pp-dp-ep-parallelism-912-lab.html)**
 > 🧮 **Standalone Sizer**: **[enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-sizer.html](../reports/enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-sizer.html)** · **🃏 7-Card 4:5 Visual Deck**: **[enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-cards.html](../reports/enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-cards.html)**
-> 🔗 **Related Deep Dives**: [PD Disaggregation & KV RDMA Sizer (`#911`)](enterprise-pd-disaggregation-kv-rdma-dynamo-mooncake-911-faq.en.md) · [MoE EPLB Load Balancing (`#846`)](enterprise-moe-eplb-dynamic-expert-load-balancing-deepep-straggler-sizer-faq.en.md) · [H5 Academy Chapter 05](../h5-academy/05-parallelism-accel.html)
+> 🔗 **Related Deep Dives**: [PD Disaggregation & KV RDMA Sizer (`#911`)](enterprise-pd-disaggregation-kv-rdma-dynamo-mooncake-911-faq.en.md) · [MoE EPLB Load Balancing (`#846`)](enterprise-moe-eplb-dynamic-expert-load-balancing-deepep-straggler-sizer-faq.en.md) · [H5 Academy Chapter 05](../h5-academy/05-parallelism-acceleration.html)
 
 ![Enterprise LLM Parallelism & Acceleration Matrix Summary](../../assets/svg/enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-faq-summary.svg)
 
