@@ -3,7 +3,7 @@
 > 🌐 **Language / 语言**: **简体中文 (Chinese)** | **[English (`enterprise-model-family-llama4-qwen3-deepseek-parallelism-932-faq.en.md`)](enterprise-model-family-llama4-qwen3-deepseek-parallelism-932-faq.en.md)**
 > 📱 **交互式 H5 精读页 (`#547`)**: **[打开四大开源模型家族参数对比、TP/PP/DP/EP 并行切分与实时算卡 H5 沙盘](../h5/model-family-llama4-qwen3-deepseek-parallelism-932-lab.html)**
 > 🧮 **独立容量计算器 (Standalone Sizer)**: **[enterprise-model-family-llama4-qwen3-deepseek-parallelism-932-sizer.html](../reports/enterprise-model-family-llama4-qwen3-deepseek-parallelism-932-sizer.html)** · **🃏 7-Card 4:5 评测卡**: **[enterprise-model-family-llama4-qwen3-deepseek-parallelism-932-cards.html](../reports/enterprise-model-family-llama4-qwen3-deepseek-parallelism-932-cards.html)**
-> 🔗 **关联教程 (Related H5 Academy)**: [05 并行与加速](../h5-academy/05-parallelism-acceleration.html) · [并行加速基础 (`#912`)](enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-932-faq.md) · [三道水位线算卡 (`#914`)](enterprise-gpu-capacity-three-watermarks-vram-bandwidth-roofline-914-faq.md)
+> 🔗 **关联教程 (Related H5 Academy)**: [05 并行与加速](../h5-academy/05-parallelism-acceleration.html) · [并行加速基础 (`#912`)](enterprise-dense-moe-tp-pp-dp-ep-parallelism-acceleration-912-faq.md) · [三道水位线算卡 (`#914`)](enterprise-gpu-capacity-three-watermarks-vram-bandwidth-roofline-914-faq.md)
 
 ![Enterprise Model Families & TP/DP/EP Parallelism Sizer Summary](../../assets/svg/enterprise-model-family-llama4-qwen3-deepseek-parallelism-932-faq-summary.svg)
 
