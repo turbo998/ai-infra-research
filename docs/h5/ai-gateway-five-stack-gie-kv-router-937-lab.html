@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#937 / #552 H5 Lab · 五大 AI Gateway 横评 (APIM/Envoy GIE/LiteLLM/Kong/Higress) 与 KV 感知路由沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 48px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #0ea5e9, #6366f1);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 27px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 6px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    .bar-row { margin: 10px 0; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
+    .bar-track { height: 22px; background: #090d16; border-radius: 6px; overflow: hidden; display: flex; border: 1px solid #1e293b; }
+    .bar-seg { height: 100%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; transition: width 0.25s; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">🚪 #937 · H5 LAB #552</span>
+        <strong style="margin-left:8px;" data-lang="zh">企业级五大 AI Gateway 横评 (APIM / Envoy GIE / LiteLLM / Kong / Higress) 与 KV 感知路由沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">Enterprise 5-Gateway Selection (APIM / Envoy GIE / LiteLLM / Kong / Higress) &amp; KV Router Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-ai-gateway-five-stack-gie-kv-router-937-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-ai-gateway-five-stack-gie-kv-router-937-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-ai-gateway-five-stack-gie-kv-router-937-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>🚪 为什么扩到 8 个副本后 Prefix 命中率从 88% 崩到 21.5%？K8s GIE 粘性路由 + 2×L40S 双门禁缓存省下 $2.55M</h1>
+        <p>面向 Cloud &amp; AI Solution Architect：拖动副本数与 QPS 滑块，实时对比无状态 Round-Robin 缓存击穿 vs. Envoy AI Gateway (K8s GIE EPP) 88.2% 粘性命中，以及 C++ Envoy (+0.8ms) vs. Python 网关 (+18.5ms) 流式抖动。</p>
+      </div>
+      <div data-lang="en">
+        <h1>🚪 Why 8-Replica Round-Robin Crushes Prefix Hit from 88% to 21.5%: K8s GIE + 2×L40S Dual-Gate Cache Saves $2.55M</h1>
+        <p>For Cloud &amp; AI Solution Architects: Interactive comparison of Azure APIM, Envoy AI Gateway (K8s GIE), LiteLLM, Kong, and Higress at 1,500 QPS.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiHit">88.2% (vs 21.5%)</div>
+        <div class="lbl" data-lang="zh">K8s GIE 多副本 Prefix Cache 命中率（对比无状态轮询）</div>
+        <div class="lbl" data-lang="en">K8s GIE Prefix Hit Rate Across Replicas (vs. Round-Robin)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiTtft">190 ms (快 7.47×)</div>
+        <div class="lbl" data-lang="zh">首字延迟 P99 TTFT（对比轮询重算 1,420ms）</div>
+        <div class="lbl" data-lang="en">P99 TTFT (vs. 1,420ms Under Round-Robin Recompute)</div>
+      </div>
+      <div class="kpi">
+        <div class="val">+0.8 ms (低 23×)</div>
+        <div class="lbl" data-lang="zh">C++ Envoy 数据面流式逐词抖动（对比 Python +18.5ms）</div>
+        <div class="lbl" data-lang="en">C++ Envoy Streaming Proxy Jitter (vs. +18.5ms Python)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">-$2.55M (-55.3%)</div>
+        <div class="lbl" data-lang="zh">28×H200+2×L40S ($2.06M) 较 64×H200 ($4.61M) 净省</div>
+        <div class="lbl" data-lang="en">3-Year TCO Saved vs. 64×H200 Round-Robin Backend</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 多副本 KV 感知路由与语义缓存计算器</span><span data-lang="en">🎛️ Multi-Replica KV Routing &amp; Semantic Cache Calculator</span></h2>
+
+        <label>
+          <span data-lang="zh">① 网关入口总并发 (Gateway Total QPS)</span><span data-lang="en">1. Gateway Arrival Rate (QPS)</span>
+          <strong id="vQps">1,500 QPS</strong>
+        </label>
+        <input type="range" id="sQps" min="300" max="3000" step="150" value="1500" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">② 后端 vLLM / SGLang 推理副本数 (Replicas N)</span><span data-lang="en">2. Backend Serving Replicas (N)</span>
+          <strong id="vRep">8 副本</strong>
+        </label>
+        <input type="range" id="sRep" min="2" max="16" step="2" value="8" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">③ 2×L40S 双门禁语义缓存拦截率 (Dual-Gate Cache Hit)</span><span data-lang="en">3. Dual-Gate Semantic Cache Intercept Rate</span>
+          <strong id="vSem">28%</strong>
+        </label>
+        <input type="range" id="sSem" min="0" max="45" step="2" value="28" oninput="recalc()">
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📊 轮询 vs. K8s GIE 命中率对比 &amp; 五大网关矩阵</span><span data-lang="en">📊 Round-Robin vs. K8s GIE Hit Rate &amp; 5-Gateway Matrix</span></h2>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span data-lang="zh">⛔ 传统无状态 Round-Robin 多副本 Prefix Cache 命中率</span>
+            <span data-lang="en">Stateless Round-Robin Prefix Cache Hit Rate</span>
+            <strong id="barRrTxt" style="color:#f43f5e;">21.5% (78.5% 被迫重算!)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segRr" style="width:21.5%;background:#f43f5e;">21.5%</div>
+          </div>
+        </div>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span data-lang="zh">✅ Envoy AI Gateway + K8s GIE (前缀树匹配 - HBM 水位评分)</span>
+            <span data-lang="en">Envoy AI Gateway + K8s GIE Endpoint Picker Hit Rate</span>
+            <strong id="barGieTxt" style="color:#10b981;">88.2% (+66.7 pts ✅)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segGie" style="width:88.2%;background:#10b981;">88.2%</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>网关方案 / Gateway</th>
+              <th>数据面内核</th>
+              <th>@1.5K QPS 流式抖动</th>
+              <th>K8s GIE KV 感知</th>
+              <th>架构定位</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Azure APIM</strong></td>
+              <td>C#/.NET 托管</td>
+              <td>+1.8 ms</td>
+              <td>云端 API 级</td>
+              <td><strong>南北向总入口 &amp; PTU 溢出</strong></td>
+            </tr>
+            <tr>
+              <td><strong>Envoy AI GW + GIE</strong></td>
+              <td style="color:#10b981;font-weight:700;">C++ Envoy</td>
+              <td style="color:#10b981;font-weight:700;">+0.8 ms (最低)</td>
+              <td style="color:#10b981;font-weight:700;">原生 EPP 评分</td>
+              <td><strong>东西向 K8s GPU 池首选</strong></td>
+            </tr>
+            <tr>
+              <td><strong>Higress</strong></td>
+              <td>C++ Envoy+Wasm</td>
+              <td>+0.9 ms</td>
+              <td>前缀一致性哈希</td>
+              <td><strong>南北/东西合一云原生网关</strong></td>
+            </tr>
+            <tr>
+              <td><strong>Kong AI Gateway</strong></td>
+              <td>Nginx + Rust</td>
+              <td>+1.2 ms</td>
+              <td>插件扩展</td>
+              <td>存量 Kong 企业标准底座</td>
+            </tr>
+            <tr>
+              <td><strong>LiteLLM Proxy</strong></td>
+              <td>Python Asyncio</td>
+              <td style="color:#f43f5e;font-weight:700;">+18.5 ms (GIL)</td>
+              <td>基础哈希</td>
+              <td>研发测试 / &lt;300 QPS 聚合</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const qps = parseInt(document.getElementById('sQps').value, 10);
+      const rep = parseInt(document.getElementById('sRep').value, 10);
+      const semPct = parseInt(document.getElementById('sSem').value, 10);
+
+      document.getElementById('vQps').textContent = qps.toLocaleString() + ' QPS';
+      document.getElementById('vRep').textContent = rep + ' 副本';
+      document.getElementById('vSem').textContent = semPct + '%';
+
+      const rrHit = +(10.5 + 88.0 / rep).toFixed(1);
+      const gieHit = 88.2;
+
+      const scale = qps / 1500.0;
+      const rrGpus = Math.max(8, Math.round(64 * scale / 4) * 4);
+      const gieGpus = Math.max(4, Math.round(28 * scale * ((100 - semPct) / 72.0) / 4) * 4);
+
+      const rrM = (rrGpus * 0.072).toFixed(2);
+      const gieM = (gieGpus * 0.072 + 0.05).toFixed(2);
+      const savedM = (parseFloat(rrM) - parseFloat(gieM)).toFixed(2);
+      const savedPct = ((savedM / parseFloat(rrM)) * 100.0).toFixed(1);
+
+      document.getElementById('kpiHit').textContent = gieHit + '% (vs ' + rrHit + '%)';
+      document.getElementById('kpiSaved').textContent = '-$' + savedM + 'M (-' + savedPct + '%)';
+
+      document.getElementById('barRrTxt').textContent = rrHit + '% (' + (100 - rrHit).toFixed(1) + '% 被迫重算!)';
+      document.getElementById('segRr').style.width = rrHit + '%';
+      document.getElementById('segRr').textContent = rrHit + '%';
+
+      document.getElementById(' formulaBox' ? 'formulaBox' : 'formulaBox').innerHTML =
+        '① 轮询击穿公式: N=' + rep + ' 副本下无状态 Round-Robin 命中率暴跌至 <strong>' + rrHit + '%</strong> · K8s GIE 恢复至 <strong>' + gieHit + '%</strong><br>' +
+        '② 双门禁语义缓存: Cosine≥0.95 + 年份/单号正则 100% 匹配 ➔ 11ms 拦截 <strong>' + semPct + '%</strong> 流量 (<strong>0.0% 串味</strong>)<br>' +
+        '③ 后端定容对比: 轮询需 ' + rrGpus + '×H200 ($' + rrM + 'M) vs. <strong>GIE+双门禁仅需 ' + gieGpus + '×H200 + 2×L40S ($' + gieM + 'M，净省 $' + savedM + 'M)</strong>';
+    }
+    recalc();
+  </script>
+</body>
+</html>
