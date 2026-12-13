@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#963 / #578 H5 Lab · 企业级 Serverless GPU 秒级冷启动 (3.8s RDMA 显存广播 / 1.4s CRIU) 精算沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 48px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #3b82f6, #10b981);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 27px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 6px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">⚡ #963 · H5 LAB #578</span>
+        <strong style="margin-left:8px;" data-lang="zh">企业级 Serverless GPU 秒级冷启动 (3.8s RDMA 显存广播 / 1.4s CRIU) 与热备瘦身沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">Enterprise Sub-4s Serverless GPU Cold-Start &amp; RDMA Broadcast Sizer Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-gpu-serverless-coldstart-rdma-broadcast-963-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-gpu-serverless-coldstart-rdma-broadcast-963-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-gpu-serverless-coldstart-rdma-broadcast-963-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>⚡ 70B 大模型扩容冷启动如何从 210 秒压至 3.8 秒 (快 55×)？在线兄弟节点 RDMA 显存直传释放 20×H200 热备卡 ($1.44M)</h1>
+        <p>面向 Cloud &amp; AI Solution Architect：拖动模型权重体积与加载通道，实时对比传统镜像+NAS 拉取 (210s)、本地 NVMe mmap (28s)、在线 Peer GPU RDMA 广播 (3.8s) 与 CRIU+cuda-checkpoint 快照恢复 (1.4s)。</p>
+      </div>
+      <div data-lang="en">
+        <h1>⚡ Cutting 70B GPU Scale-Out Cold-Start 55× (210s → 3.8s) via Peer GPU RDMA Broadcast &amp; Saving -$1.44M</h1>
+        <p>For Cloud &amp; AI Solution Architects: Interactive calculator for OCI lazy pull, GPUDirect RDMA peer weight broadcasting, and CRIU + cuda-checkpoint restore.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiCold">3.8 s (快 55.3×)</div>
+        <div class="lbl" data-lang="zh">RDMA 兄弟节点显存广播总就绪耗时（对比传统 210.0 s）</div>
+        <div class="lbl" data-lang="en">Total Scale-Out Readiness Time (vs. 210.0s Legacy Pull)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiXfer">1.5 s (46.8 GB/s)</div>
+        <div class="lbl" data-lang="zh">70 GB 模型权重经 GPUDirect RDMA 显存对显存零拷贝耗时</div>
+        <div class="lbl" data-lang="en">70 GB Weight Transfer Time over GPUDirect RDMA</div>
+      </div>
+      <div class="kpi">
+        <div class="val">1.4 s (CRIU 快照)</div>
+        <div class="lbl" data-lang="zh">同机 Host Pinned DDR5 CRIU + cuda-checkpoint 进程恢复耗时</div>
+        <div class="lbl" data-lang="en">Local Host DDR5 CRIU + cuda-checkpoint Restore Time</div>
+      </div>
+      <div class="kpi">
+        <div class="val">4×H200 (-$1.44M)</div>
+        <div class="lbl" data-lang="zh">常驻空转热备卡规模与较 24×H200 慢扩容基线 3 年净省</div>
+        <div class="lbl" data-lang="en">Warm Idle Buffer GPUs &amp; 3-Year Savings vs. 24×H200</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 模型权重大小与冷启动加载通道计算器</span><span data-lang="en">🎛️ Model Weight Size &amp; Cold-Start Pipeline Calculator</span></h2>
+
+        <label>
+          <span data-lang="zh">① 模型权重总字节数 (Model Weight Footprint · GB)</span><span data-lang="en">1. Model Weight Footprint (GB)</span>
+          <strong id="vGb">70 GB (70B FP8)</strong>
+        </label>
+        <input type="range" id="sGb" min="16" max="140" step="18" value="70" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">② 扩容副本权重分发架构 (Weight Distribution Pipeline)</span><span data-lang="en">2. Scale-Out Weight Distribution Pipeline</span>
+          <strong id="vPipe">在线兄弟 Pod GPUDirect RDMA 显存广播 (46.8 GB/s)</strong>
+        </label>
+        <select id="sPipe" onchange="recalc()">
+          <option value="legacy">传统 Docker 镜像拉取 + 远端 NAS/S3 TCP 读权重 (210.0 s ⛔)</option>
+          <option value="nvme">Dragonfly P2P 懒加载 + 本地 NVMe safetensors mmap (28.0 s ⚠️)</option>
+          <option value="rdma" selected>预热底座 + 在线兄弟节点 GPUDirect RDMA 显存广播 + 缓存编译图 (3.8 s ✅)</option>
+          <option value="criu">同机 Host Pinned DDR5 CRIU + cuda-checkpoint 快照唤醒 (1.4 s 🚀)</option>
+        </select>
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📊 四代 GPU 弹性冷启动技术横向选型矩阵</span><span data-lang="en">📊 4-Generation GPU Cold-Start Selection Matrix</span></h2>
+        <table>
+          <thead>
+            <tr>
+              <th>技术代际</th>
+              <th>70B 就绪时间</th>
+              <th>存储/网络压力</th>
+              <th>架构师首选适用场景</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>1. 传统 OCI 镜像 + NAS 拉取</strong></td>
+              <td style="color:#f43f5e;">210.0 s</td>
+              <td style="color:#f43f5e;">极高 (并发打爆网卡)</td>
+              <td>严禁用于生产在线弹性扩容</td>
+            </tr>
+            <tr>
+              <td><strong>2. Nydus 懒加载 + 本地 NVMe</strong></td>
+              <td>28.0 s</td>
+              <td>低 (命中本地 SSD)</td>
+              <td>首个种子副本 (Seed Pod 0->1) 冷启动标配</td>
+            </tr>
+            <tr>
+              <td><strong>3. 在线 Peer RDMA 显存广播</strong></td>
+              <td style="color:#10b981;font-weight:700;">3.8 s</td>
+              <td style="color:#10b981;font-weight:700;">零存储压力 (走计算网)</td>
+              <td><strong>在线副本 1->N 突发水平扩容绝对主力</strong></td>
+            </tr>
+            <tr>
+              <td><strong>4. CRIU + cuda-checkpoint</strong></td>
+              <td style="color:#10b981;font-weight:700;">1.4 s</td>
+              <td>占用本机 DDR5/NVMe</td>
+              <td><strong>Serverless 缩容至 0 (Scale-to-Zero) 秒级唤醒</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const gb = parseInt(document.getElementById('sGb').value, 10);
+      const pipe = document.getElementById('sPipe').value;
+
+      const rdmaSec = (gb / 46.8).toFixed(1);
+      const totalSec = pipe === 'legacy' ? (85 + gb * 1.35 + 30).toFixed(1)
+        : (pipe === 'nvme' ? (4.5 + gb / 5.0 + 9.5).toFixed(1)
+        : (pipe === 'rdma' ? (0.8 + parseFloat(rdmaSec) + 1.5).toFixed(1) : '1.4'));
+
+      document.getElementById('vGb').textContent = gb + ' GB';
+      document.getElementById('kpiCold').textContent = totalSec + ' s';
+      document.getElementById('kpiXfer').textContent = rdmaSec + ' s (46.8 GB/s)';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① 三阶段耗时拆解 (' + gb + ' GB): 镜像启动(0.8s) + RDMA 显存广播(' + rdmaSec + 's) + 预缓存 CUDA Graph 加载(1.5s) = <strong>' + totalSec + ' 秒</strong><br>' +
+        '② 为什么扩容不读磁盘?: 第 1 个在线副本的 H200 HBM 里已经有现成权重，通过 46.8 GB/s RDMA 广播比读共享存储快 <strong>63 倍</strong>！<br>' +
+        '③ 热备 Buffer 瘦身: 扩容从 210s 缩至 ' + totalSec + 's，常驻空转热备卡从 24×H200 减至 <strong>4×H200 (3 年净省 $1.44M)</strong>';
+    }
+    recalc();
+  </script>
+</body>
+</html>
