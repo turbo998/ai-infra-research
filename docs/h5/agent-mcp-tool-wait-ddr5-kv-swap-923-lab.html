@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#923 / #538 H5 Lab · 多轮 MCP Agent 工具等待 Little's Law 显存坍塌与 DDR5 零拷贝换出沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 56px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #10b981, #0284c7);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 26px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range] {
+      width: 100%;
+      padding: 7px;
+      background: var(--panel);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    svg { width: 100%; height: auto; display: block; border-radius: 10px; background: #090e1a; border: 1px solid #1e293b; }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">🔄 #923 · H5 LAB #538</span>
+        <strong style="margin-left:8px;" data-lang="zh">多轮 MCP Agent 工具等待 Little's Law 显存膨胀与 &lt;EOS_TOOL&gt; DDR5 换出沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">Multi-Turn MCP Agent Tool-Wait Little's Law &amp; DDR5 Zero-Copy KV Swap Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-agent-mcp-tool-wait-littles-law-ddr5-kv-swap-923-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-agent-mcp-tool-wait-littles-law-ddr5-kv-swap-923-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-agent-mcp-tool-wait-littles-law-ddr5-kv-swap-923-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>🔄 为什么 Agent 调外部 API 等待 4.5s 会让 73.8% 的 H200 显存白白空等？&lt;EOS_TOOL&gt; 5.2ms 换出至 DDR5 省 $3.74M</h1>
+        <p>破解多轮 MCP 工具调用中的 Little's Law 显存黑洞：吐出 &lt;EOS_TOOL&gt; 瞬间用 5.2ms PCIe Gen5 DMA 将 24K KV 停泊到廉价主机 DDR5，把活跃 HBM 槽位从 1,525 路压至 415 路 (-72.8%)，集群从 72 卡缩至 20×H200。</p>
+      </div>
+      <div data-lang="en">
+        <h1>🔄 Why Waste 73.8% of H200 HBM Waiting on 4.5s External HTTP? &lt;EOS_TOOL&gt; 5.2ms DDR5 Swap Saves $3.74M</h1>
+        <p>Eliminate the Little's Law tool-wait black hole: swap 24K KV to pinned host DDR5 in 5.2ms on &lt;EOS_TOOL&gt; and pre-warm on HTTP response headers (1,525 ➔ 415 HBM slots, 72 ➔ 20× H200).</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiSlots">415 路 (-72.8%)</div>
+        <div class="lbl" data-lang="zh">DDR5 换出后驻留 HBM 槽位（对比死占 HBM 的 1,525 路）</div>
+        <div class="lbl" data-lang="en">Active HBM Slots After DDR5 Swap (vs. 1,525 Pinned)</div>
+      </div>
+      <div class="kpi">
+        <div class="val">5.2 ms DMA</div>
+        <div class="lbl" data-lang="zh">PCIe Gen5 x16 零拷贝换出/换入耗时（网关响应头提前预热）</div>
+        <div class="lbl" data-lang="en">PCIe Gen5 Zero-Copy Swap Time (Pre-Warmed on HTTP Header)</div>
+      </div>
+      <div class="kpi">
+        <div class="val">180 ms (快 8.78×)</div>
+        <div class="lbl" data-lang="zh">下一轮恢复 P99 TTFT（对比驱逐后重算 24K 的 1,580ms）</div>
+        <div class="lbl" data-lang="en">Next-Turn Resume P99 TTFT (vs. 1,580ms Recompute)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">20×H200 (-$3.74M)</div>
+        <div class="lbl" data-lang="zh">250 Turn-QPS 集群规模（较 72×H200 削减 -72.2%）</div>
+        <div class="lbl" data-lang="en">Fleet Size at 250 Turn-QPS (Saves $3.74M / -72.2%)</div>
+      </div>
+    </div>
+
+    <!-- 内联 SVG：死占 HBM vs <EOS_TOOL> 5.2ms DDR5 停泊时序对比 -->
+    <div class="card">
+      <h2><span data-lang="zh">🏗️ 视觉图解：等待外部 SQL/API 4.5s 死占 HBM (73.8% 浪费) vs. &lt;EOS_TOOL&gt; 5.2ms 主机 DDR5 零拷贝停泊</span><span data-lang="en">🏗️ Visual Timeline: Pinning HBM Across 4.5s Tool Wait vs. &lt;EOS_TOOL&gt; 5.2ms Host DDR5 Parking</span></h2>
+      <svg viewBox="0 0 1160 215" aria-label="Agent Tool Wait HBM Pinning vs DDR5 Swap Timeline">
+        <rect x="14" y="14" width="554" height="186" rx="12" fill="#1f1224" stroke="#f43f5e"/>
+        <text x="30" y="40" fill="#fda4af" font-size="14.5" font-weight="700">⛔ 反模式：等待外部工具返回期间死占 HBM (单轮驻留 6.1s ➔ 1,525 路并发!)</text>
+        <rect x="30" y="60" width="130" height="36" rx="6" fill="#0284c7"/><text x="42" y="83" fill="#fff" font-size="11.5" font-weight="700">GPU 推理 (1.6s)</text>
+        <rect x="166" y="60" width="380" height="36" rx="6" fill="#f43f5e"/><text x="200" y="83" fill="#fff" font-size="12" font-weight="700">死占 HBM 干等外部 SQL/ERP/HTTP 返回 (4.5s · 占 73.8%!)</text>
+        <text x="30" y="128" fill="#cbd5e1" font-size="12">• Little's Law: B_active = 250 QPS × (1.6s + 4.5s) = <tspan fill="#f43f5e" font-weight="700">1,525 路 24K KV</tspan> 同时占满显存</text>
+        <text x="30" y="156" fill="#fda4af" font-size="12" font-weight="700">• 被迫采购 72× H200 ($5.18M)，其中 52 张卡纯粹是在替外部慢接口“占座”！</text>
+
+        <rect x="584" y="14" width="562" height="186" rx="12" fill="#092234" stroke="#10b981"/>
+        <text x="602" y="40" fill="#6ee7b7" font-size="14.5" font-weight="700">✅ &lt;EOS_TOOL&gt; 触发 5.2ms 主机 DDR5 零拷贝换出 + 响应头预热 (仅 415 路!)</text>
+        <rect x="602" y="60" width="130" height="36" rx="6" fill="#10b981"/><text x="614" y="83" fill="#052e16" font-size="11.5" font-weight="700">GPU 推理 (1.6s)</text>
+        <rect x="738" y="60" width="250" height="36" rx="6" fill="#334155" stroke="#38bdf8" stroke-dasharray="4,3"/><text x="752" y="83" fill="#38bdf8" font-size="11.5" font-weight="700">4.5s 停泊在主机 DDR5 (释放 HBM!)</text>
+        <rect x="994" y="60" width="132" height="36" rx="6" fill="#0284c7"/><text x="1004" y="83" fill="#fff" font-size="11.5" font-weight="700">5.2ms 预热恢复</text>
+        <text x="602" y="128" fill="#a7f3d0" font-size="12">• Little's Law: B_HBM = 250 QPS × (1.6s + 0.06s) = <tspan fill="#10b981" font-weight="700">415 路</tspan> (削减 -72.8% HBM 槽位!)</text>
+        <text x="602" y="156" fill="#6ee7b7" font-size="12" font-weight="700">• 仅需 20× H200 ($1.44M)，3 年净省 52 张 H200 与 $3.74M (-72.2%)！</text>
+      </svg>
+    </div>
+
+    <div class="grid-2" style="margin-bottom:0;">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 交互式 Agent I/O 换出计算器：调节 Turn-QPS 与外部工具等待时长</span><span data-lang="en">🎛️ Interactive Agent Tool-Wait Sizer: Turn-QPS &amp; Tool I/O Wait</span></h2>
+
+        <label>
+          <span data-lang="zh">1. Agent 轮次到达率 (Agent Turn-QPS)</span><span data-lang="en">1. Agent Turn Arrival Rate (Turn-QPS)</span>
+          <strong id="vQps">250 Turn-QPS</strong>
+        </label>
+        <input type="range" id="sQps" min="50" max="600" step="50" value="250" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">2. 单轮 GPU 推理耗时 T_GPU (秒)</span><span data-lang="en">2. GPU Inference Time per Turn T_GPU (s)</span>
+          <strong id="vGpu">1.6 s</strong>
+        </label>
+        <input type="range" id="sGpu" min="0.8" max="4.0" step="0.2" value="1.6" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">3. 外部 MCP 工具/数据库平均等待时长 T_tool_wait (秒)</span><span data-lang="en">3. External Tool I/O Wait Time T_tool_wait (s)</span>
+          <strong id="vWait">4.5 s</strong>
+        </label>
+        <input type="range" id="sWait" min="0.5" max="12.0" step="0.5" value="4.5" oninput="recalc()">
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📊 实时动态对比：活跃 HBM 槽位数与所需 H200 卡数</span><span data-lang="en">📊 Live Chart: Active HBM Slots &amp; Required H200 Fleet</span></h2>
+        <svg id="liveChart" viewBox="0 0 560 195" aria-label="Dynamic Agent KV Swap Chart"></svg>
+
+        <table>
+          <thead>
+            <tr>
+              <th>指标 / Metric</th>
+              <th>⛔ 等待期死占 HBM</th>
+              <th>✅ `&lt;EOS_TOOL&gt;` DDR5 换出 + 预热</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>同时驻留 HBM 并发槽位 (`B_active`)</td>
+              <td id="tBadSlots" style="color:#f43f5e;">1,525 路 (73.8% 空等)</td>
+              <td id="tGoodSlots" style="color:#10b981;font-weight:700;">415 路 (-72.8%)</td>
+            </tr>
+            <tr>
+              <td>下一轮恢复 `P99 TTFT`</td>
+              <td>175 ms (或驱逐重算 1,580ms)</td>
+              <td style="color:#38bdf8;font-weight:700;">180 ms (比驱逐重算快 8.78×)</td>
+            </tr>
+            <tr>
+              <td>所需 H200 规模与 3 年 TCO</td>
+              <td id="tBadTco">72× H200 ($5.18M)</td>
+              <td id="tGoodTco" style="color:#10b981;font-weight:800;">20× H200 ($1.44M，省 $3.74M)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const qps = parseInt(document.getElementById('sQps').value, 10);
+      const tGpu = parseFloat(document.getElementById('sGpu').value);
+      const tWait = parseFloat(document.getElementById('sWait').value);
+
+      document.getElementById('vQps').textContent = qps + ' Turn-QPS';
+      document.getElementById('vGpu').textContent = tGpu.toFixed(1) + ' s';
+      document.getElementById('vWait').textContent = tWait.toFixed(1) + ' s';
+
+      const badSlots = Math.round(qps * (tGpu + tWait));
+      const goodSlots = Math.round(qps * (tGpu + 0.06));
+      const idlePct = ((tWait / (tGpu + tWait)) * 100.0).toFixed(1);
+      const slotRedPct = (((badSlots - goodSlots) / badSlots) * 100.0).toFixed(1);
+
+      const badGpus = Math.max(8, Math.round((badSlots / 21.2) / 4) * 4);
+      const goodGpus = Math.max(4, Math.round((goodSlots / 20.8) / 4) * 4);
+
+      const badTco = (badGpus * 0.072).toFixed(2);
+      const goodTco = (goodGpus * 0.072).toFixed(2);
+      const savedM = (parseFloat(badTco) - parseFloat(goodTco)).toFixed(2);
+
+      document.getElementById('kpiSlots').textContent = goodSlots.toLocaleString() + ' 路 (-' + slotRedPct + '%)';
+      document.getElementById('kpiSaved').textContent = goodGpus + '×H200 (-$' + savedM + 'M)';
+
+      document.getElementById('tBadSlots').textContent = badSlots.toLocaleString() + ' 路 (' + idlePct + '% 空等 HTTP)';
+      document.getElementById('tGoodSlots').textContent = goodSlots.toLocaleString() + ' 路 (-' + slotRedPct + '%)';
+      document.getElementById('tBadTco').textContent = badGpus + '× H200 ($' + badTco + 'M)';
+      document.getElementById('tGoodTco').textContent = goodGpus + '× H200 ($' + goodTco + 'M，省 $' + savedM + 'M)';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① <strong>死占 HBM 并发槽位</strong>: ' + qps + ' × (' + tGpu.toFixed(1) + 's + ' + tWait.toFixed(1) + 's) = <strong>' + badSlots.toLocaleString() + ' 路</strong> (其中 ' + idlePct + '% 在干等 HTTP)<br>' +
+        '② <strong>&lt;EOS_TOOL&gt; DDR5 换出后槽位</strong>: ' + qps + ' × (' + tGpu.toFixed(1) + 's + 0.06s DMA) = <strong>' + goodSlots.toLocaleString() + ' 路 (-' + slotRedPct + '%)</strong><br>' +
+        '③ <strong>3 年 TCO 节省</strong>: 从 ' + badGpus + '×H200 ($' + badTco + 'M) 缩至 <strong>' + goodGpus + '×H200 ($' + goodTco + 'M，净省 $' + savedM + 'M)</strong>';
+
+      const wBad = 300;
+      const wGood = Math.max(20, Math.round((goodSlots / badSlots) * 300));
+
+      document.getElementById('liveChart').innerHTML = `
+        <text x="18" y="32" fill="#38bdf8" font-size="13" font-weight="700">Little's Law 同时占据昂贵 GPU HBM 的活跃会话槽位数对比</text>
+        <text x="18" y="72" fill="#cbd5e1" font-size="12">死占 HBM 等工具</text>
+        <rect x="145" y="56" width="${wBad}" height="22" rx="4" fill="#f43f5e"/>
+        <text x="${153 + wBad}" y="72" fill="#fda4af" font-size="12" font-weight="700">${badSlots.toLocaleString()} 路 (${badGpus}× H200)</text>
+
+        <text x="18" y="122" fill="#6ee7b7" font-size="12" font-weight="700">DDR5 零拷贝换出</text>
+        <rect x="145" y="106" width="${wGood}" height="24" rx="4" fill="#10b981"/>
+        <text x="${153 + wGood}" y="123" fill="#6ee7b7" font-size="12.5" font-weight="700">${goodSlots.toLocaleString()} 路 (${goodGpus}× H200 · 净省 $${savedM}M!)</text>
+
+        <text x="18" y="166" fill="#94a3b8" font-size="11.5">外部工具 I/O 越慢 (${tWait.toFixed(1)}s)，&lt;EOS_TOOL&gt; 触发 DDR5 换出节省的显卡比例越高！</text>
+      `;
+    }
+    recalc();
+  </script>
+</body>
+</html>
