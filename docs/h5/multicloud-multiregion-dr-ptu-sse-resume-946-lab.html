@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#946 / #561 H5 Lab · 企业级多云/跨区域推理容灾、追日 PTU 双活与 SSE 断点续传算卡沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 48px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #0284c7, #10b981);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 27px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 6px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    .bar-row { margin: 10px 0; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
+    .bar-track { height: 22px; background: #090d16; border-radius: 6px; overflow: hidden; display: flex; border: 1px solid #1e293b; }
+    .bar-seg { height: 100%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; transition: width 0.25s; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">🌍 #946 · H5 LAB #561</span>
+        <strong style="margin-left:8px;" data-lang="zh">企业级多云/跨区域推理容灾、追日 PTU 双活与 SSE 断点续传算卡沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">Multi-Cloud/Multi-Region Inference DR, Follow-the-Sun PTU &amp; SSE Resume Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-multicloud-multiregion-dr-ptu-sse-resume-946-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-multicloud-multiregion-dr-ptu-sse-resume-946-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-multicloud-multiregion-dr-ptu-sse-resume-946-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>🌍 为什么大模型容灾不能买 1:1 闲置备份卡？美欧亚 8 小时追日复用 + 85ms 无状态 SSE 断点续传省下 52×H200 ($3.75M)</h1>
+        <p>面向 Cloud &amp; AI Solution Architect：拖动全球并发 QPS、Tier-0 主权锁区比例与断流位置 k，实时推演美东/西欧/亚太追日三活定容 (128➔76×H200) 以及 [Prompt + Y_1..k] 无感重算续传耗时。</p>
+      </div>
+      <div data-lang="en">
+        <h1>🌍 Why 1:1 Passive GPU DR Wastes $3.75M: Follow-the-Sun Active-Active (76×H200) + 85ms Stateless SSE Resume Hits 99.995% SLA</h1>
+        <p>For Cloud &amp; AI Solution Architects: Interactive simulator for 3-region Follow-the-Sun capacity sharing, Tier-0 data sovereignty pinning, and mid-stream SSE failover.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val">99.995% SLA</div>
+        <div class="lbl" data-lang="zh">全年系统可用性（年中断 &lt;26 分钟，680ms 首包对冲切换）</div>
+        <div class="lbl" data-lang="en">Annual Availability SLA (&lt;26 min/yr via 680ms Hedge)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiResume">85 ms (0.0% 报错)</div>
+        <div class="lbl" data-lang="zh">中途断流无状态 [Prompt + Y_1..k] 续传恢复耗时</div>
+        <div class="lbl" data-lang="en">Stateless [Prompt + Y_1..k] Prefill Resume Latency</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiFleet">76×H200 (28+24+24)</div>
+        <div class="lbl" data-lang="zh">全球三区域追日总规模（对比 1:1 被动备份 128×H200）</div>
+        <div class="lbl" data-lang="en">Follow-the-Sun Global Fleet (vs. 128×H200 1:1 Passive DR)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">-$3.75M (-40.7%)</div>
+        <div class="lbl" data-lang="zh">3 年全球容灾总 TCO ($5.47M) 较 1:1 备份 ($9.22M) 净省</div>
+        <div class="lbl" data-lang="en">3-Year TCO Saved vs. 1:1 Passive Standby DR</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 全球三区域追日双活与 SSE 断点续传计算器</span><span data-lang="en">🎛️ 3-Region Follow-the-Sun &amp; SSE Resume Calculator</span></h2>
+
+        <label>
+          <span data-lang="zh">① 全球峰值总并发 (Global Peak QPS Across US/EU/APAC)</span><span data-lang="en">1. Global Peak Request Rate (QPS)</span>
+          <strong id="vQps">600 QPS</strong>
+        </label>
+        <input type="range" id="sQps" min="150" max="1200" step="50" value="600" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">② 强监管不可出境 Tier-0 流量占比 (Sovereign Pinned %)</span><span data-lang="en">2. Sovereign Pinned Tier-0 Traffic Share (%)</span>
+          <strong id="vPin">30% 锁死本地 Dual-AZ (70% 全球追日复用)</strong>
+        </label>
+        <input type="range" id="sPin" min="10" max="80" step="5" value="30" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">③ 模拟流式断流发生位置 (Mid-Stream Drop at Token #k)</span><span data-lang="en">3. Simulated Mid-Stream Failure Offset (Token #k)</span>
+          <strong id="vK">第 280 个词处断流</strong>
+        </label>
+        <input type="range" id="sK" min="50" max="1000" step="50" value="280" oninput="recalc()">
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📊 1:1 被动备份 vs. 追日三活规模对比 &amp; 四大网关矩阵</span><span data-lang="en">📊 1:1 Passive DR vs. Follow-the-Sun Fleet &amp; Gateway Matrix</span></h2>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span>⛔ 传统 1:1 被动主备容灾（64 主 + 64 闲置备卡）</span>
+            <strong id="barPassTxt" style="color:#f43f5e;">128× H200 ($9.22M)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" style="width:100%;background:#f43f5e;">128 GPUs (50% Idle Standby)</div>
+          </div>
+        </div>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span>✅ 追日三活（美东 + 西欧 + 亚太 8 小时时差互为溢出备份）</span>
+            <strong id="barSunTxt" style="color:#10b981;">76× H200 ($5.47M · 省 $3.75M ✅)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segSun" style="width:59.4%;background:#10b981;">76 GPUs (-40.7%)</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>多云/跨区网关方案 / Gateway</th>
+              <th>680ms 首包对冲</th>
+              <th>SSE 偏移续传</th>
+              <th>最佳生产适用场景</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Azure APIM + Front Door</strong></td>
+              <td style="color:#10b981;font-weight:700;">原生 PTU 优先级池</td>
+              <td>自定义策略/SDK</td>
+              <td><strong>Azure OpenAI PTU 跨区双活首选</strong></td>
+            </tr>
+            <tr>
+              <td><strong>Envoy AI Gateway + GIE</strong></td>
+              <td style="color:#10b981;font-weight:700;">C++ 毫秒级对冲</td>
+              <td style="color:#10b981;font-weight:700;">原生 Lua/Wasm 续传</td>
+              <td><strong>多地自建 K8s GPU + 混合云溢出</strong></td>
+            </tr>
+            <tr>
+              <td><strong>Cloudflare AI / Portkey</strong></td>
+              <td>全球 300+ PoP 回退</td>
+              <td>边缘缓存支持</td>
+              <td>出海 SaaS 应用零运维多云容灾</td>
+            </tr>
+            <tr>
+              <td><strong>LiteLLM Proxy</strong></td>
+              <td>100+ 模型 Fallback</td>
+              <td>请求级重试</td>
+              <td>研发测试与 &lt;300 QPS 多模型互备</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const qps = parseInt(document.getElementById('sQps').value, 10);
+      const pinPct = parseInt(document.getElementById('sPin').value, 10);
+      const kTok = parseInt(document.getElementById('sK').value, 10);
+
+      document.getElementById('vQps').textContent = qps + ' QPS';
+      document.getElementById('vPin').textContent = pinPct + '% 锁死本地 Dual-AZ (' + (100 - pinPct) + '% 全球追日复用)';
+      document.getElementById('vK').textContent = '第 ' + kTok + ' 个词处断流';
+
+      const scale = qps / 600.0;
+      const passiveGpus = Math.max(16, Math.round(128 * scale / 4) * 4);
+      const sunFactor = 0.52 + 0.25 * (pinPct / 100.0);
+      const sunGpus = Math.max(12, Math.round((passiveGpus * sunFactor) / 4) * 4);
+
+      const passM = (passiveGpus * 0.072).toFixed(2);
+      const sunM = (sunGpus * 0.072).toFixed(2);
+      const savedM = (parseFloat(passM) - parseFloat(sunM)).toFixed(2);
+      const savedPct = ((savedM / parseFloat(passM)) * 100.0).toFixed(1);
+
+      const resumeMs = Math.round(74 + (kTok / 280.0) * 11.0);
+
+      document.getElementById('kpiResume').textContent = resumeMs + ' ms (0.0% 报错)';
+      document.getElementById('kpiFleet').textContent = sunGpus + '×H200 (vs ' + passiveGpus + ')';
+      document.getElementById('kpiSaved').textContent = '-$' + savedM + 'M (-' + savedPct + '%)';
+
+      document.getElementById('barPassTxt').textContent = passiveGpus + '× H200 ($' + passM + 'M)';
+      document.getElementById('barSunTxt').textContent = sunGpus + '× H200 ($' + sunM + 'M · 省 $' + savedM + 'M ✅)';
+      document.getElementById('segSun').style.width = ((sunGpus / passiveGpus) * 100).toFixed(1) + '%';
+      document.getElementById('segSun').textContent = sunGpus + ' GPUs (-' + savedPct + '%)';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① 追日复用定律: ' + pinPct + '% Tier-0 PII 锁死本国双可用区，<strong>' + (100 - pinPct) + '% 脱敏流量跨 8 小时时差共享异地夜间空闲卡</strong><br>' +
+        '② 无状态 SSE 断点续传: 在第 #' + kTok + ' 词断流时，网关拼接 <strong>[Prompt(4,000词) + Y_1..' + kTok + ']</strong> 发往备区，仅需 <strong>' + resumeMs + ' ms Prefill</strong> 即从第 #' + (kTok + 1) + ' 词无缝续传 (0 跨洋 KV 同步!)<br>' +
+        '③ 3 年容灾 TCO: 1:1 被动备份 ' + passiveGpus + ' 卡 ($' + passM + 'M) ➔ <strong>追日三活 ' + sunGpus + ' 卡 ($' + sunM + 'M，净省 $' + savedM + 'M)</strong>';
+    }
+    recalc();
+  </script>
+</body>
+</html>
