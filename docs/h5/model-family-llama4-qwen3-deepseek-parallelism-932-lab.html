@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#932 / #547 H5 Lab · 四大开源模型家族 (Dense 70B / Qwen3-235B / Llama-4 400B / DeepSeek 671B) 并行切分与算卡沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 48px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #6366f1, #10b981);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 27px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 25px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 6px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    .bar-row { margin: 10px 0; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
+    .bar-track { height: 22px; background: #090d16; border-radius: 6px; overflow: hidden; display: flex; border: 1px solid #1e293b; }
+    .bar-seg { height: 100%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; transition: width 0.25s; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.8px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">🧬 #932 · H5 LAB #547</span>
+        <strong style="margin-left:8px;" data-lang="zh">四大主流开源模型家族 (70B Dense / Qwen3-235B / Llama-4 400B / DeepSeek 671B) 并行切分与算卡台</strong>
+        <strong style="margin-left:8px;" data-lang="en">Open-Weight Model Families (70B / 235B / 400B / 671B) Parallelism &amp; Sizer Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../h5-academy/05-parallelism-acceleration.html">📚 05 并行分册</a>
+        <a href="../components/enterprise-model-family-llama4-qwen3-deepseek-parallelism-932-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-model-family-llama4-qwen3-deepseek-parallelism-932-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-model-family-llama4-qwen3-deepseek-parallelism-932-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>🧬 为什么 235B MoE 比 70B Dense 吐字快 1.91 倍？总参数决定显存水位，激活参数决定 TPOT，DP×EP 让 671B 吞吐翻 4.48 倍</h1>
+        <p>面向 Cloud &amp; AI Solution Architect：一键切换四大主流开源模型家族，动态观测总权重显存、每步激活搬运量、Batch 专家并集膨胀率 $1-(1-k/E)^B$，以及机内 NVLink TP vs. 跨机 Attention-DP×Expert-EP 选型。</p>
+      </div>
+      <div data-lang="en">
+        <h1>🧬 Why 235B MoE Streams 1.91× Faster Than 70B Dense: Total Params Set VRAM, Active Params Set TPOT, DP×EP Lifts 671B 4.48×</h1>
+        <p>For Cloud &amp; AI Solution Architects: Interactive comparison of Qwen3-32B, Llama-3.3-70B, Qwen3-235B-A22B, Llama-4 Maverick (400B-A17B), and DeepSeek-V3/R1 (671B-A37B) with live expert-union math.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiWeight">685 GB (37B Active)</div>
+        <div class="lbl" data-lang="zh">当前模型 FP8 权重显存 &amp; 每词激活参数量</div>
+        <div class="lbl" data-lang="en">FP8 Weight VRAM &amp; Active Params per Token</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiTpot">5.8 ms (172 tok/s)</div>
+        <div class="lbl" data-lang="zh">推荐并行切分下单流 TPOT（含 B≤48 自适应 MTP）</div>
+        <div class="lbl" data-lang="en">Single-Stream TPOT (with Adaptive MTP when B≤48)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiStrategy">DP=32 × EP=32</div>
+        <div class="lbl" data-lang="zh">推荐并行策略（彻底根除跨机 TP All-Reduce 阻塞）</div>
+        <div class="lbl" data-lang="en">Recommended Parallelism Topology</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">32×H200 (-$4.61M)</div>
+        <div class="lbl" data-lang="zh">推荐集群规模与较跨机 TP=16 基线 3 年净省</div>
+        <div class="lbl" data-lang="en">Optimal Fleet Size &amp; 3-Year TCO Savings</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 模型家族、并发 Batch 与并行切分交互手算台</span><span data-lang="en">🎛️ Model Family, Batch Concurrency &amp; Parallelism Calculator</span></h2>
+
+        <label>
+          <span data-lang="zh">① 选择开源大模型家族 (Model Family)</span><span data-lang="en">1. Select Open-Weight Model Family</span>
+        </label>
+        <select id="sModel" onchange="recalc()">
+          <option value="ds671">DeepSeek-V3/R1 (671B-A37B · 256E Top-8 · MLA 35.14 KB/tok)</option>
+          <option value="qwen235">Qwen3-235B-A22B (235B-A22B · 128E Top-8 · 半节点 4×H200 甜点)</option>
+          <option value="llama4">Llama-4 Maverick (400B-A17B · 128E Top-1+1S · 单机 8×H200)</option>
+          <option value="dense70">Llama-3.3-70B / Qwen2.5-72B (70B Dense · 100% 激活)</option>
+          <option value="dense32">Qwen3-32B (32B Dense · 单卡 H200 / 双卡 L40S)</option>
+        </select>
+
+        <label>
+          <span data-lang="zh">② 业务并发请求率 (Target Peak QPS)</span><span data-lang="en">2. Target Peak Request Rate (QPS)</span>
+          <strong id="vQps">600 QPS</strong>
+        </label>
+        <input type="range" id="sQps" min="50" max="1200" step="50" value="600" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">③ 单实例 Decode 并发批大小 (Active Batch Size B)</span><span data-lang="en">3. Active Decode Batch Size (B)</span>
+          <strong id="vBatch">32 reqs</strong>
+        </label>
+        <input type="range" id="sBatch" min="1" max="128" step="1" value="32" oninput="recalc()">
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📊 专家并集激活率 &amp; 五大模型家族架构横评</span><span data-lang="en">📊 Expert Union Ratio &amp; 5-Model Family Matrix</span></h2>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span data-lang="zh">当前 Batch 下每步需从 HBM 读取的权重比例 $f_{\text{union}}(B)$</span>
+            <span data-lang="en">Fraction of Total Weights Read per Step at Current Batch B</span>
+            <strong id="barUnionTxt">64.2% (EP=32 拆散后单卡仅 2.0%)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segUnion" style="width:64%;background:#f59e0b;">64.2%</div>
+          </div>
+        </div>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span data-lang="zh">投机解码 (MTP/EAGLE-3) 状态门禁（B ≤ 48 开启提速 2×，B &gt; 48 自动关断保吞吐）</span>
+            <span data-lang="en">Speculative Decoding Gate (Enabled at B ≤ 48, Auto-Off at B &gt; 48)</span>
+            <strong id="barMtpTxt" style="color:#10b981;">✅ 已开启 (B=32 ≤ 48)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" id="segMtp" style="width:67%;background:#10b981;">MTP Active (3.0 tok/step)</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>模型家族 / Model</th>
+              <th>总参数 / 激活</th>
+              <th>FP8 KV/tok</th>
+              <th>最佳并行切分</th>
+              <th>单流 TPOT</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Qwen3-32B (Dense)</td>
+              <td>32B / 32B (100%)</td>
+              <td>131.1 KB</td>
+              <td>1×H200 (TP=1)</td>
+              <td>5.8 ms</td>
+            </tr>
+            <tr>
+              <td>Llama-3.3-70B (Dense)</td>
+              <td>70B / 70B (100%)</td>
+              <td>163.8 KB</td>
+              <td>4×H200 (NVLink TP=4)</td>
+              <td>8.8 ms</td>
+            </tr>
+            <tr>
+              <td><strong>Qwen3-235B-A22B</strong></td>
+              <td>235B / <strong>22B (9.4%)</strong></td>
+              <td>188.4 KB</td>
+              <td><strong>4×H200 (半节点 TP=4)</strong></td>
+              <td style="color:#10b981;font-weight:700;">4.6 ms (快1.91×)</td>
+            </tr>
+            <tr>
+              <td><strong>Llama-4 Maverick</strong></td>
+              <td>400B / <strong>17B (4.3%)</strong></td>
+              <td>98.3 KB</td>
+              <td><strong>8×H200 (单机 TP=8/EP=8)</strong></td>
+              <td style="color:#10b981;font-weight:700;">4.1 ms</td>
+            </tr>
+            <tr>
+              <td><strong>DeepSeek 671B-A37B</strong></td>
+              <td>671B / <strong>37B (5.5%)</strong></td>
+              <td style="color:#38bdf8;font-weight:700;">35.1 KB (MLA)</td>
+              <td><strong>32×H200 (DP=32×EP=32)</strong></td>
+              <td style="color:#10b981;font-weight:700;">5.8 ms (含MTP)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const MODELS = {
+      ds671: { name: 'DeepSeek-V3/R1 671B', total: 685, active: 37, experts: 256, topk: 8, kvKb: 35.14, strat: 'Attention-DP=32 × Expert-EP=32 (DeepEP+EPLB)', baseTpot: 11.8, mtpTpot: 5.8, gpusAt600: 32, naiveGpus: 96 },
+      qwen235: { name: 'Qwen3-235B-A22B', total: 235, active: 22, experts: 128, topk: 8, kvKb: 188.42, strat: '机内 4×H200 NVLink TP=4 × 多副本 DP', baseTpot: 8.2, mtpTpot: 4.6, gpusAt600: 24, naiveGpus: 64 },
+      llama4: { name: 'Llama-4 Maverick 400B', total: 400, active: 17, experts: 128, topk: 2, kvKb: 98.30, strat: '单机 8×H200 NVLink TP=8 / EP=8', baseTpot: 7.4, mtpTpot: 4.1, gpusAt600: 24, naiveGpus: 64 },
+      dense70: { name: 'Llama-3.3-70B Dense', total: 70, active: 70, experts: 1, topk: 1, kvKb: 163.84, strat: '机内 4×H200 NVLink TP=4 (严禁跨机 TP)', baseTpot: 14.2, mtpTpot: 8.8, gpusAt600: 28, naiveGpus: 64 },
+      dense32: { name: 'Qwen3-32B Dense', total: 32, active: 32, experts: 1, topk: 1, kvKb: 131.07, strat: '单卡 1×H200 TP=1 × 纯数据并行 DP', baseTpot: 9.6, mtpTpot: 5.8, gpusAt600: 16, naiveGpus: 40 }
+    };
+
+    function recalc() {
+      const mKey = document.getElementById('sModel').value;
+      const qps = parseInt(document.getElementById('sQps').value, 10);
+      const batch = parseInt(document.getElementById('sBatch').value, 10);
+      const m = MODELS[mKey];
+
+      document.getElementById('vQps').textContent = qps + ' QPS';
+      document.getElementById('vBatch').textContent = batch + ' reqs';
+
+      const unionFrac = m.experts === 1 ? 1.0 : (1.0 - Math.pow(1.0 - m.topk / m.experts, batch));
+      const unionPct = (unionFrac * 100.0).toFixed(1);
+
+      const mtpOn = batch <= 48;
+      const effTpot = mtpOn ? m.mtpTpot : m.baseTpot;
+      const tokPerSec = (1000.0 / effTpot).toFixed(1);
+
+      const scale = qps / 600.0;
+      const optGpus = Math.max(4, Math.round((m.gpusAt600 * scale) / 4) * 4);
+      const naiveGpus = Math.max(8, Math.round((m.naiveGpus * scale) / 4) * 4);
+      const savedM = ((naiveGpus - optGpus) * 0.072).toFixed(2);
+
+      document.getElementById('kpiWeight').textContent = m.total + ' GB (' + m.active + 'B Active)';
+      document.getElementById('kpiTpot').textContent = effTpot + ' ms (' + tokPerSec + ' tok/s)';
+      document.getElementById('kpiStrategy').textContent = m.strat.split(' ')[0] + ' ' + (m.strat.split(' ')[1] || '');
+      document.getElementById('kpiSaved').textContent = optGpus + '×H200 (-$' + savedM + 'M)';
+
+      document.getElementById('barUnionTxt').textContent = unionPct + '% (' + (m.experts > 1 ? '需 EP 拆散专家' : '稠密 100% 激活') + ')';
+      document.getElementById('segUnion').style.width = Math.max(6, unionFrac * 100) + '%';
+      document.getElementById('segUnion').textContent = unionPct + '%';
+
+      if (mtpOn) {
+        document.getElementById('barMtpTxt').textContent = '✅ 已开启 (B=' + batch + ' ≤ 48 黄金阈值)';
+        document.getElementById('barMtpTxt').style.color = '#10b981';
+        document.getElementById('segMtp').style.width = Math.max(15, (batch / 48.0) * 100) + '%';
+        document.getElementById('segMtp').style.background = '#10b981';
+        document.getElementById('segMtp').textContent = 'MTP/EAGLE-3 ON (' + effTpot + 'ms TPOT)';
+      } else {
+        document.getElementById('barMtpTxt').textContent = '⛔ 已自动熔断关闭 (B=' + batch + ' > 48 算力饱和线)';
+        document.getElementById('barMtpTxt').style.color = '#f59e0b';
+        document.getElementById('segMtp').style.width = '100%';
+        document.getElementById('segMtp').style.background = '#f59e0b';
+        document.getElementById('segMtp').textContent = 'MTP Auto-Off (Protect High-Batch Throughput)';
+      }
+
+      document.getElementById('formulaBox').innerHTML =
+        '① 模型显存与激活定律: 总权重 <strong>' + m.total + ' GB (FP8)</strong> · 单步激活 <strong>' + m.active + 'B</strong> · KV <strong>' + m.kvKb + ' KB/tok</strong><br>' +
+        '② 专家并集公式: f_union(B=' + batch + ') = 1 - (1 - ' + m.topk + '/' + m.experts + ')^' + batch + ' = <strong>' + unionPct + '%</strong><br>' +
+        '③ 最佳并行与定容: <strong>' + m.strat + '</strong> ➔ <strong>' + optGpus + '× H200</strong> (较粗暴切分 ' + naiveGpus + ' 卡 3 年净省 <strong>$' + savedM + 'M</strong>)';
+    }
+    recalc();
+  </script>
+</body>
+</html>
