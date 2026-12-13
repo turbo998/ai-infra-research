@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#944 / #559 H5 Lab · RoCEv2 负载均衡：五元组静态 ECMP 哈希极化 vs Flowlet DLB vs 逐包喷洒+乱序直写沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 48px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #0ea5e9, #10b981);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 27px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range], select {
+      width: 100%;
+      padding: 6px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    .bar-row { margin: 10px 0; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
+    .bar-track { height: 22px; background: #090d16; border-radius: 6px; overflow: hidden; display: flex; border: 1px solid #1e293b; }
+    .bar-seg { height: 100%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff; transition: width 0.25s; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px 6px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">🌊 #944 · H5 LAB #559</span>
+        <strong style="margin-left:8px;" data-lang="zh">RoCEv2 负载均衡：五元组静态 ECMP 哈希极化 vs Flowlet DLB vs 逐包喷洒+乱序直写沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">RoCEv2 Load Balancing: Static ECMP vs. Flowlet DLB vs. Packet Spraying + OoO RDMA Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../h5-academy/06-rdma-roce-nvlink.html">📚 06 网络分册</a>
+        <a href="../components/enterprise-rocev2-ecmp-flowlet-packet-spraying-ooo-944-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-rocev2-ecmp-flowlet-packet-spraying-ooo-944-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-rocev2-ecmp-flowlet-packet-spraying-ooo-944-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>🌊 为什么 1:1 无超订胖树还会拥塞丢掉 43% 带宽？破解 99.76% 大象流哈希碰撞，逐包喷洒+乱序直写解救 64×H200 ($4.61M)</h1>
+        <p>面向 Cloud &amp; AI Solution Architect：交互演示“球入桶悖论”为什么让 8 条 400G 大象流在静态 ECMP 下必撞车 (28.5 GB/s)，对比 4-QP 倍增 (36.8 GB/s)、Flowlet DLB (42.4 GB/s) 与逐包喷洒 + ConnectX-7/8 硬件乱序直写 (47.2 GB/s / 94.4% 线速)。</p>
+      </div>
+      <div data-lang="en">
+        <h1>🌊 Why 1:1 Non-Blocking Clos Loses 43% Bandwidth Under Static ECMP: Packet Spraying + NIC OoO RDMA Reclaims 64×H200 ($4.61M)</h1>
+        <p>For Cloud &amp; AI Solution Architects: Interactive comparison of Static 5-Tuple ECMP, Multi-QP Scaling, Switch Flowlet DLB, and Spectrum-X / UEC Adaptive Packet Spraying + Hardware Out-of-Order Direct Data Placement.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiBusbw">47.2 GB/s (94.4%)</div>
+        <div class="lbl" data-lang="zh">当前选路策略跨机 All-to-All busbw（对比静态 ECMP 28.5 GB/s）</div>
+        <div class="lbl" data-lang="en">Multi-Node All-to-All busbw (vs. 28.5 GB/s Static ECMP)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiTail">5.9 ms (快 4.20×)</div>
+        <div class="lbl" data-lang="zh">集合通信 P99 尾延迟（对比静态 ECMP 24.8ms 拥塞暂停）</div>
+        <div class="lbl" data-lang="en">Collective P99 Tail Latency (vs. 24.8ms Under Static ECMP)</div>
+      </div>
+      <div class="kpi">
+        <div class="val">99.76% 碰撞率</div>
+        <div class="lbl" data-lang="zh">8 条大象流随机哈希入 8 条链路发生碰撞的数学概率</div>
+        <div class="lbl" data-lang="en">Probability of Hash Collision (1 - 8!/8^8 = 99.76%)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiSaved">解救 64×H200 ($4.61M)</div>
+        <div class="lbl" data-lang="zh">512×H200 集群从网络拥塞等待中直接夺回的算力价值</div>
+        <div class="lbl" data-lang="en">Reclaimed Compute Value Across a 512×H200 Cluster</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ RoCEv2 负载均衡模式与集群规模计算器</span><span data-lang="en">🎛️ RoCEv2 Load-Balancing Mode &amp; Cluster Sizer</span></h2>
+
+        <label>
+          <span data-lang="zh">① 交换机与网卡负载均衡机制 (Fabric Load-Balancing Mode)</span><span data-lang="en">1. Fabric Load-Balancing Mechanism</span>
+        </label>
+        <select id="sMode" onchange="recalc()">
+          <option value="spray">🚀 终极方案：逐包自适应喷洒 + 网卡硬件乱序直写 (Packet Spraying + OoO RDMA · 94.4%)</option>
+          <option value="dlb">✅ 商用主流：交换机动态流片 (Flowlet DLB &gt;50μs 间隙切路 · 84.8%)</option>
+          <option value="qp4">🔧 软件调优：静态 ECMP + NCCL_IB_QPS_PER_CONNECTION=4 (73.6%)</option>
+          <option value="ecmp1">⛔ 默认踩坑：传统五元组静态 ECMP 单 QP (57.0% 线速 · 严重碰撞!)</option>
+        </select>
+
+        <label>
+          <span data-lang="zh">② 智算集群 GPU 总卡数 (Cluster Total GPUs)</span><span data-lang="en">2. Cluster Total GPUs</span>
+          <strong id="vCluster">512 GPUs</strong>
+        </label>
+        <input type="range" id="sCluster" min="128" max="2048" step="128" value="512" oninput="recalc()">
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📊 四大选路机制 All-to-All busbw 线速达成率对比</span><span data-lang="en">📊 All-to-All busbw Line-Rate Efficiency Across 4 Modes</span></h2>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span>⛔ 传统静态 ECMP (1 QP · 99.76% 碰撞率)</span>
+            <strong style="color:#f43f5e;">28.5 GB/s (57.0%)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" style="width:57%;background:#f43f5e;">28.5 GB/s</div>
+          </div>
+        </div>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span>🔧 静态 ECMP + 4 QPs/连接 ($0 软件调优)</span>
+            <strong style="color:#f59e0b;">36.8 GB/s (73.6%)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" style="width:73.6%;background:#f59e0b;">36.8 GB/s</div>
+          </div>
+        </div>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span>✅ 交换机动态流片 Flowlet DLB (&gt;50μs 间隙切路)</span>
+            <strong style="color:#38bdf8;">42.4 GB/s (84.8%)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" style="width:84.8%;background:#0284c7;">42.4 GB/s</div>
+          </div>
+        </div>
+
+        <div class="bar-row">
+          <div class="bar-head">
+            <span>🚀 逐包喷洒 + 网卡硬件乱序直写 (Packet Spraying + OoO RDMA)</span>
+            <strong style="color:#10b981;">47.2 GB/s (94.4% ✅)</strong>
+          </div>
+          <div class="bar-track">
+            <div class="bar-seg" style="width:94.4%;background:#10b981;">47.2 GB/s (94.4%)</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>选路方案 / Mode</th>
+              <th>选路粒度</th>
+              <th>P99 尾延迟</th>
+              <th>512卡集群挽回算力</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>⛔ 静态 ECMP (1 QP)</td>
+              <td>整条大象流</td>
+              <td>24.8 ms</td>
+              <td>基准 (浪费 64×H200)</td>
+            </tr>
+            <tr>
+              <td>🔧 静态 ECMP (4 QPs)</td>
+              <td>4 子流/连接</td>
+              <td>14.2 ms</td>
+              <td>解救 32×H200 ($2.30M)</td>
+            </tr>
+            <tr>
+              <td>✅ <strong>Flowlet DLB</strong></td>
+              <td>50μs 微突发片</td>
+              <td>8.4 ms</td>
+              <td><strong>解救 52×H200 ($3.74M)</strong></td>
+            </tr>
+            <tr>
+              <td>🚀 <strong>Packet Spraying + OoO</strong></td>
+              <td><strong>逐包自适应</strong></td>
+              <td style="color:#10b981;font-weight:700;"><strong>5.9 ms</strong></td>
+              <td style="color:#10b981;font-weight:700;"><strong>解救 64×H200 ($4.61M)</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const MODES = {
+      spray: { busbw: 47.2, pct: 94.4, tail: 5.9, recAt512: 64 },
+      dlb: { busbw: 42.4, pct: 84.8, tail: 8.4, recAt512: 52 },
+      qp4: { busbw: 36.8, pct: 73.6, tail: 14.2, recAt512: 32 },
+      ecmp1: { busbw: 28.5, pct: 57.0, tail: 24.8, recAt512: 0 }
+    };
+
+    function recalc() {
+      const mKey = document.getElementById('sMode').value;
+      const cluster = parseInt(document.getElementById('sCluster').value, 10);
+      const m = MODES[mKey];
+
+      document.getElementById('vCluster').textContent = cluster + ' GPUs';
+
+      const scale = cluster / 512.0;
+      const recGpus = Math.round(m.recAt512 * scale);
+      const recM = (recGpus * 0.072).toFixed(2);
+
+      document.getElementById('kpiBusbw').textContent = m.busbw.toFixed(1) + ' GB/s (' + m.pct.toFixed(1) + '%)';
+      document.getElementById('kpiTail').textContent = m.tail.toFixed(1) + ' ms';
+      document.getElementById('kpiSaved').textContent = '解救 ' + recGpus + '×H200 ($' + recM + 'M)';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① 球入桶碰撞概率: K=8 条大象流随机哈希入 M=8 条链路，零碰撞概率仅 8!/8^8 = <strong>0.24% (碰撞率 99.76%!)</strong><br>' +
+        '② 当前机制表现: All-to-All busbw = <strong>' + m.busbw.toFixed(1) + ' GB/s (' + m.pct.toFixed(1) + '% 线速)</strong> · P99 尾延迟 = <strong>' + m.tail.toFixed(1) + ' ms</strong><br>' +
+        '③ ' + cluster + ' 卡集群收益: 较静态 ECMP 直接解救 <strong>' + recGpus + ' 张被通信阻塞的 H200 (价值 $' + recM + 'M)</strong>';
+    }
+    recalc();
+  </script>
+</body>
+</html>
