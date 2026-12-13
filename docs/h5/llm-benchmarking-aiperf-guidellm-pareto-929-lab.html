@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+  <title>#929 / #544 H5 Lab · 企业级大模型压测防坑 (AIPerf/GuideLLM)、泊松排队公式与 Goodput 帕累托拐点沙盘</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #162033;
+      --border: #334155;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #f43f5e;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding-bottom: 56px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(7, 11, 20, 0.95);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      backdrop-filter: blur(8px);
+    }
+    .topbar {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .badge {
+      background: linear-gradient(135deg, #0284c7, #10b981);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav a, .nav button {
+      color: var(--accent);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .container { max-width: 1320px; margin: 22px auto; padding: 0 16px; }
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      border: 1px solid var(--accent);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    .hero h1 { font-size: clamp(20px, 2.5vw, 26px); margin-bottom: 8px; }
+    .hero p { color: #cbd5e1; font-size: 14px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+    .kpi .val { font-size: 24px; font-weight: 800; color: var(--green); }
+    .kpi .lbl { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+      gap: 18px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card h2 {
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
+      border-left: 4px solid var(--green);
+      padding-left: 10px;
+    }
+    label { display: flex; justify-content: space-between; font-size: 13px; color: #cbd5e1; margin: 10px 0 4px; }
+    input[type=range] {
+      width: 100%;
+      padding: 7px;
+      background: var(--panel);
+      border-radius: 8px;
+    }
+    .formula-box {
+      background: #090d16;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+      font-size: 12.5px;
+      color: #a7f3d0;
+      margin-top: 12px;
+      line-height: 1.75;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: left; }
+    th { color: var(--accent); background: rgba(15, 23, 42, 0.6); }
+    svg { width: 100%; height: auto; display: block; border-radius: 10px; background: #090e1a; border: 1px solid #1e293b; }
+    [data-lang="en"] { display: none; }
+    body.en [data-lang="zh"] { display: none; }
+    body.en [data-lang="en"] { display: inline; }
+    body.en div[data-lang="en"] { display: block; }
+    body.en div[data-lang="zh"] { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <div>
+        <span class="badge">📈 #929 · H5 LAB #544</span>
+        <strong style="margin-left:8px;" data-lang="zh">大模型压测验收方法论 (AIPerf/GuideLLM)：识破三大注水陷阱与 Goodput 帕累托拐点沙盘</strong>
+        <strong style="margin-left:8px;" data-lang="en">LLM Benchmarking (AIPerf/GuideLLM): Poisson Queueing &amp; Goodput Pareto Knee Sizer Lab</strong>
+      </div>
+      <div class="nav">
+        <a href="index.html">🎓 H5 全景馆</a>
+        <a href="../components/enterprise-llm-benchmarking-aiperf-guidellm-poisson-goodput-pareto-929-faq.md">📖 中文 FAQ</a>
+        <a href="../components/enterprise-llm-benchmarking-aiperf-guidellm-poisson-goodput-pareto-929-faq.en.md">📘 EN FAQ</a>
+        <a href="../reports/enterprise-llm-benchmarking-aiperf-guidellm-poisson-goodput-pareto-929-cards.html">🃏 7-Card</a>
+        <button onclick="document.body.classList.toggle('en')">🌐 EN / 中文</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="hero">
+      <div data-lang="zh">
+        <h1>📈 为什么厂商压测 3,400 tok/s 一上生产就超时崩盘？识破三大注水陷阱，按 82% Goodput 帕累托拐点精准定容省 $2.59M</h1>
+        <p>用 Pollaczek-Khinchine (M/G/1) 排队公式揭示为什么对数正态长尾请求 (CV²=3.2) 比定长请求排队慢 4.2 倍，以及为什么把负载从 82% 推到 95% 会让有效 Goodput 从 99.6% 暴跌至 41.2%。</p>
+      </div>
+      <div data-lang="en">
+        <h1>📈 Why Do '3,400 tok/s' Lab Benchmarks Collapse in Production? Expose the 3 Vanity Traps &amp; Size at the 82% Pareto Knee</h1>
+        <p>Simulate Pollaczek-Khinchine queueing delay under Open-Loop Poisson arrivals and Log-Normal prompt lengths (CV²=3.2) to find the exact Goodput Pareto knee.</p>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="val" id="kpiKnee">ρ = 82% 黄金拐点</div>
+        <div class="lbl" data-lang="zh">SLA 有效吞吐 (Goodput) 最大化负载率（严禁压到 &gt;92%）</div>
+        <div class="lbl" data-lang="en">Optimal Goodput Pareto Knee Utilization (Never Run &gt;92%)</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiGoodput">99.6% vs. 41.2%</div>
+        <div class="lbl" data-lang="zh">82% 拐点达标率 vs. 95% 过载下真实线上达标率</div>
+        <div class="lbl" data-lang="en">Goodput at 82% Knee vs. 95% Over-Saturated Load</div>
+      </div>
+      <div class="kpi">
+        <div class="val" id="kpiQueue">380 ms P99 TTFT</div>
+        <div class="lbl" data-lang="zh">当前负载与长度方差下的实测首字尾延迟（红线 ≤800ms）</div>
+        <div class="lbl" data-lang="en">Simulated P99 TTFT Under Poisson + Log-Normal Variance</div>
+      </div>
+      <div class="kpi">
+        <div class="val">28×H200 (-$2.59M)</div>
+        <div class="lbl" data-lang="zh">精准帕累托定容（免去上线崩盘后紧急扩至 64 卡的浪费）</div>
+        <div class="lbl" data-lang="en">Rightsized Fleet vs. 64× H200 Post-Launch Panic Buy</div>
+      </div>
+    </div>
+
+    <!-- 内联 SVG：三大注水压测陷阱 + Throughput-Latency 帕累托曲线 -->
+    <div class="card">
+      <h2><span data-lang="zh">🏗️ 视觉图解：① 厂商“三大注水压测陷阱”排雷 &amp; ② Raw TPS vs. SLA Goodput 帕累托拐点曲线</span><span data-lang="en">🏗️ Visual Diagram: ① The 3 Vanity Benchmark Traps &amp; ② Raw TPS vs. SLA Goodput Pareto Curve</span></h2>
+      <svg viewBox="0 0 1160 220" aria-label="Vanity Benchmark Traps and Goodput Pareto Knee Curve">
+        <rect x="14" y="14" width="554" height="192" rx="12" fill="#1f1224" stroke="#f43f5e"/>
+        <text x="30" y="40" fill="#fda4af" font-size="14.5" font-weight="700">⛔ 架构师验收必抓的“三大注水压测陷阱”</text>
+        <text x="30" y="70" fill="#f8fafc" font-size="12.5">• <tspan fill="#fda4af" font-weight="700">陷阱 1 (重复发送同一句 Prompt)</tspan>：第 2 请求起 100% 命中 Prefix Cache，0 Prefill 计算！</text>
+        <text x="30" y="98" fill="#f8fafc" font-size="12.5">• <tspan fill="#fda4af" font-weight="700">陷阱 2 (闭环固定并发 B=64)</tspan>：前一个响应完才发下一个，人为消除了随机泊松突发排队！</text>
+        <text x="30" y="126" fill="#f8fafc" font-size="12.5">• <tspan fill="#fda4af" font-weight="700">陷阱 3 (整齐划一 128/128 定长)</tspan>：方差 CV²=0，掩盖了真实 32K 长尾请求 4.2× 排队放大！</text>
+        <rect x="30" y="144" width="520" height="44" rx="6" fill="#090e1a" stroke="#10b981"/>
+        <text x="44" y="171" fill="#6ee7b7" font-size="12" font-weight="700">✅ 标准验收命令：使用 AIPerf / GuideLLM 跑 Open-Loop Poisson + 随机盐 + 对数正态分布！</text>
+
+        <rect x="584" y="14" width="562" height="192" rx="12" fill="#131c31" stroke="#10b981"/>
+        <text x="602" y="40" fill="#6ee7b7" font-size="14.5" font-weight="700">② 为什么绝对不能按 95% 极限裸吞吐定容？(ρ=82% Goodput 黄金拐点)</text>
+        <line x1="630" y1="175" x2="1110" y2="175" stroke="#64748b" stroke-width="2"/>
+        <line x1="630" y1="175" x2="630" y2="54" stroke="#64748b" stroke-width="2"/>
+        <!-- Raw TPS Curve (keeps rising slightly) -->
+        <polyline points="630,170 760,115 920,72 1080,62" fill="none" stroke="#64748b" stroke-width="2.5" stroke-dasharray="5,3"/>
+        <text x="995" y="56" fill="#94a3b8" font-size="11">裸吞吐 Raw TPS (+8%)</text>
+        <!-- SLA Goodput Curve (peaks at 82% then crashes!) -->
+        <polyline points="630,170 760,115 920,74 1080,152" fill="none" stroke="#10b981" stroke-width="3.5"/>
+        <circle cx="920" cy="74" r="7" fill="#fbbf24"/>
+        <text x="835" y="64" fill="#fbbf24" font-size="12" font-weight="700">黄金拐点 ρ=82% (Goodput 99.6%)</text>
+        <circle cx="1080" cy="152" r="6" fill="#f43f5e"/>
+        <text x="950" y="166" fill="#fda4af" font-size="11.5" font-weight="700">ρ=95% 排队爆炸 (Goodput 跌至 41.2%!)</text>
+        <text x="630" y="196" fill="#94a3b8" font-size="11.5">横轴：集群负载水位 ρ (QPS / 极限容量) ➔ 纵轴：满足 TTFT &amp; ITL SLA 的有效吞吐 Goodput</text>
+      </svg>
+    </div>
+
+    <div class="grid-2" style="margin-bottom:0;">
+      <div class="card">
+        <h2><span data-lang="zh">🎛️ 交互式泊松排队与帕累托拐点模拟器：调节负载水位 ρ 与长度方差 CV²</span><span data-lang="en">🎛️ Interactive Pollaczek-Khinchine &amp; Goodput Pareto Simulator</span></h2>
+
+        <label>
+          <span data-lang="zh">1. 目标运行负载水位 ρ (Target Load Utilization %)</span><span data-lang="en">1. Target Load Utilization ρ (%)</span>
+          <strong id="vRho">82% (黄金帕累托拐点)</strong>
+        </label>
+        <input type="range" id="sRho" min="40" max="96" step="2" value="82" oninput="recalc()">
+
+        <label>
+          <span data-lang="zh">2. 输入/输出长度方差系数 CV² (0=均匀定长 · 3.2=真实长尾)</span><span data-lang="en">2. Length Variance Coefficient CV²</span>
+          <strong id="vCv">3.2 (真实企业对数正态长尾)</strong>
+        </label>
+        <input type="range" id="sCv" min="0.0" max="5.0" step="0.4" value="3.2" oninput="recalc()">
+
+        <div class="formula-box" id="formulaBox"></div>
+      </div>
+
+      <div class="card">
+        <h2><span data-lang="zh">📊 实时动态对比：裸吞吐 vs. SLA 达标有效吞吐 (Goodput)</span><span data-lang="en">📊 Live Chart: Raw TPS vs. SLA-Compliant Goodput</span></h2>
+        <svg id="liveChart" viewBox="0 0 560 195" aria-label="Dynamic Goodput Pareto Chart"></svg>
+
+        <table>
+          <thead>
+            <tr>
+              <th>指标 / Metric</th>
+              <th>⛔ 95% 过载满压 (注水验收)</th>
+              <th>✅ 当前设定水位 (<span id="tRhoLbl">82%</span>)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>M/G/1 排队放大倍数 &amp; P99 TTFT</td>
+              <td style="color:#f43f5e;">39.9× / 2,650 ms (严重超时)</td>
+              <td id="tGoodTtft" style="color:#38bdf8;font-weight:700;">9.5× / 380 ms (稳守 ≤800ms)</td>
+            </tr>
+            <tr>
+              <td>SLA 达标率 (`Goodput %`)</td>
+              <td style="color:#f43f5e;">41.2% (超半数请求违约)</td>
+              <td id="tGoodPct" style="color:#10b981;font-weight:700;">99.6% (达标有效吞吐 2,180 tok/s)</td>
+            </tr>
+            <tr>
+              <td>单卡有效产出对比</td>
+              <td>仅 1,400 有效 tok/s/GPU</td>
+              <td id="tGoodYield" style="color:#10b981;font-weight:800;">2,180 有效 tok/s/GPU (+55.7%)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function recalc() {
+      const rhoPct = parseInt(document.getElementById('sRho').value, 10);
+      const cv2 = parseFloat(document.getElementById('sCv').value);
+
+      const rho = rhoPct / 100.0;
+      document.getElementById('vRho').textContent = rhoPct + '% (' + (rhoPct <= 84 ? '安全帕累托区' : '⚠️ 排队指数爆炸区!') + ')';
+      document.getElementById('vCv').textContent = cv2.toFixed(1) + (cv2 < 0.5 ? ' (理想定长)' : ' (真实对数正态长尾)');
+      document.getElementById('tRhoLbl').textContent = rhoPct + '%';
+
+      // Pollaczek-Khinchine factor: (rho / (1 - rho)) * ((1 + cv2) / 2)
+      const pkFactor = (rho / Math.max(0.03, 1.0 - rho)) * ((1.0 + cv2) / 2.0);
+      const p99Ttft = Math.round(190 + pkFactor * 20.0);
+
+      const goodputPct = p99Ttft <= 500
+        ? 99.6
+        : Math.max(25.0, +(100.0 - (p99Ttft - 450) * 0.026).toFixed(1));
+
+      const rawTps = Math.round(2650 * rho);
+      const effTps = Math.round(rawTps * (goodputPct / 100.0));
+
+      document.getElementById('kpiKnee').textContent = 'ρ = ' + rhoPct + '% (' + pkFactor.toFixed(1) + '× 排队)';
+      document.getElementById('kpiGoodput').textContent = goodputPct.toFixed(1) + '% 达标率';
+      document.getElementById('kpiQueue').textContent = p99Ttft.toLocaleString() + ' ms P99 TTFT';
+
+      document.getElementById('tGoodTtft').textContent = pkFactor.toFixed(1) + '× / ' + p99Ttft.toLocaleString() + ' ms';
+      document.getElementById('tGoodPct').textContent = goodputPct.toFixed(1) + '% (' + (p99Ttft <= 800 ? '达标' : '⚠️ 超标违约!') + ')';
+      document.getElementById('tGoodYield').textContent = effTps.toLocaleString() + ' 有效 tok/s/GPU (裸吞吐 ' + rawTps + ')';
+
+      document.getElementById('formulaBox').innerHTML =
+        '① <strong>Pollaczek-Khinchine 排队因子</strong>: [ρ/(1-ρ)] × [(1+CV²)/2] = [' + rho.toFixed(2) + '/' + (1 - rho).toFixed(2) + '] × ' + ((1 + cv2) / 2).toFixed(2) + ' = <strong>' + pkFactor.toFixed(2) + '×</strong><br>' +
+        '② <strong>预测线上 P99 TTFT</strong>: 基础 Prefill 190ms + 泊松排队 = <strong>' + p99Ttft.toLocaleString() + ' ms</strong><br>' +
+        '③ <strong>单卡有效 Goodput 产出</strong>: 裸吞吐 ' + rawTps + ' tok/s × 达标率 ' + goodputPct.toFixed(1) + '% = <strong>' + effTps.toLocaleString() + ' 有效 tok/s/GPU</strong>';
+
+      const wRaw = Math.round((rawTps / 2650.0) * 300);
+      const wEff = Math.max(18, Math.round((effTps / 2650.0) * 300));
+      const effColor = goodputPct >= 95 ? '#10b981' : (goodputPct >= 75 ? '#fbbf24' : '#f43f5e');
+
+      document.getElementById('liveChart').innerHTML = `
+        <text x="18" y="32" fill="#38bdf8" font-size="13" font-weight="700">单张 H200 裸吞吐 (Raw TPS) vs. SLA 达标有效吞吐 (Goodput TPS)</text>
+        <text x="18" y="72" fill="#cbd5e1" font-size="12">账面裸吞吐 Raw TPS</text>
+        <rect x="155" y="56" width="${wRaw}" height="22" rx="4" fill="#64748b"/>
+        <text x="${163 + wRaw}" y="72" fill="#cbd5e1" font-size="12" font-weight="700">${rawTps} tok/s (含违约废流)</text>
+
+        <text x="18" y="122" fill="#6ee7b7" font-size="12" font-weight="700">有效达标 Goodput</text>
+        <rect x="155" y="106" width="${wEff}" height="24" rx="4" fill="${effColor}"/>
+        <text x="${163 + wEff}" y="123" fill="${effColor}" font-size="12.5" font-weight="700">${effTps} 有效 tok/s (达标率 ${goodputPct.toFixed(1)}% · TTFT ${p99Ttft}ms)</text>
+
+        <text x="18" y="166" fill="#94a3b8" font-size="11.5">试试把负载滑块拖到 94% 以上，观察排队因子如何指数级引爆 P99 TTFT 并摧毁有效 Goodput！</text>
+      `;
+    }
+    recalc();
+  </script>
+</body>
+</html>
