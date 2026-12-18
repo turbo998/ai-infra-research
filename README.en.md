@@ -1,5 +1,9 @@
 # Cloud & AI Infrastructure Solution Architect Playbook & Sizing Hub (`ai-infra-research`)
 
+<!-- repository-portfolio-navigation -->
+> [Repository catalog and maintenance boundaries](https://github.com/turbo998/ai-research-public/blob/main/docs/governance/repository-portfolio.en.md) · Keep domain ownership clear while preserving independent products, upstream forks, and historical links.
+<!-- /repository-portfolio-navigation -->
+
 > **Language / 语言**: [简体中文](./README.md) | **English** · [Complete 977-Playbook Catalog](./docs/full-catalog-en.md) · [🎓 AI Infra H5 Panorama (`docs/h5/index.html`)](./docs/h5/index.html) · [📚 6-Module H5 Academy](./docs/h5-academy/index.html) · [🔥 Interactive H5 Learning Hub](./docs/h5/ai-infra-learning-hub.en.html) · [L0–L9 Stack Map](./docs/stack-map.en.md) · [SA Competency Roadmap](./docs/learning/roadmap.en.md) · [Interactive Sizing Workbench](./docs/reports/ai-infra-architect-workbench.html)
 
 A bilingual (`zh-CN` & `en`), quantitative architecture decision hub purpose-built for **Cloud & AI Infrastructure Solution Architects**. Stripped of obscure non-SA scientific simulations and low-level commit noise, this repository focuses squarely on the **8 high-stakes infrastructure domains** architects face when designing GPU clusters, evaluating cloud vs. self-hosted platforms, and scaling production LLM/Agent systems — backed by **977 bilingual architecture guides (`#001–#975` + 2 flagship blueprints), 1939 self-contained interactive HTML sizers & 7-card visual benchmark decks, 590 interactive H5 study modules (`docs/h5/` & `docs/h5-academy/`), and 981 reproducible Python 3.12 analytical models**.
